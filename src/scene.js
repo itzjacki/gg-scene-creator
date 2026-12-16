@@ -11,6 +11,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import trophySvg from '../assets/trophy.svg?raw';
 import { CLIPS, REVEAL } from './config.js';
 import { PlaceholderClip, VideoClip } from './clips.js';
+import { clipPool } from './shots.js';
 
 // Site tokens.
 const BG = 0x0b0b0c; // a step darker than --color-bg (#17181a): this is a void, not a page
@@ -44,6 +45,10 @@ export const settings = {
   // Trophy thickness in mm, taking the trophy as TROPHY_CM tall.
   wreathMm: 2.5,
   baseMm: 55,
+  // The on-screen text (the same in every shot); config.js has the starting
+  // text. Two lines for now, a big one and a small one under a rule.
+  textMain: REVEAL.big,
+  textSub: REVEAL.small,
 };
 
 /** The trophy's assumed real height, only used to turn the mm above into model units. */
@@ -353,22 +358,28 @@ function buildReveal() {
         }
         return out;
       };
-      const big = line(REVEAL.big, 0);
-      const small = line(REVEAL.small, 0.4);
+      const big = line(String(settings.textMain ?? ''), 0);
+      const small = line(String(settings.textSub ?? ''), 0.4);
       const key = big + '|' + small + '|' + Math.min(1, k * 3).toFixed(2);
       if (key === last) return;
       last = key;
       g.clearRect(0, 0, c.width, c.height);
       g.textAlign = 'center';
       g.fillStyle = TEXT;
-      g.font = '400 150px "Martian Mono", monospace';
+      // Long text shrinks to fit the width rather than running off.
+      const fit = (size, text) => {
+        g.font = `400 ${size}px "Martian Mono", monospace`;
+        const w = g.measureText(text).width;
+        if (w > 1960) g.font = `400 ${Math.floor((size * 1960) / w)}px "Martian Mono", monospace`;
+      };
+      fit(150, big);
       g.fillText(big, 1024, 250);
       // Hairline rule in the accent, drawing out from the centre.
       const rw = 1700 * Math.min(1, k * 3);
       g.fillStyle = '#e8334a';
       g.fillRect(1024 - rw / 2, 300, rw, 6);
       g.fillStyle = '#8a847e';
-      g.font = '400 60px "Martian Mono", monospace';
+      fit(60, small);
       g.fillText(small, 1024, 410);
       tex.needsUpdate = true;
     },
@@ -532,7 +543,28 @@ export async function createTeaser(canvas) {
   scene.add(dust.points);
 
   // Clips and screens.
-  const clips = CLIPS.map((c, i) => (c.src ? new VideoClip(i, c.src, c.in) : new PlaceholderClip(i, c.look)));
+  // The clip library: CLIPS from config.js until the tool sets its own list
+  // (setClips). A clip with a file plays it; without one, its placeholder.
+  let clips = [];
+  let keys = [];
+  function setClips(list) {
+    // Keep the clips that didn't change (a file isn't reloaded for nothing).
+    const next = list.map((c, i) => {
+      const key = JSON.stringify([i, c.src ?? null, c.src ? Number(c.in) || 0 : 0, c.look]);
+      const j = keys.indexOf(key);
+      if (j >= 0) {
+        const keep = clips[j];
+        keys[j] = null;
+        return [key, keep];
+      }
+      return [key, c.src ? new VideoClip(i, c.src, c.in, c.look) : new PlaceholderClip(i, c.look)];
+    });
+    clips.forEach((c, j) => keys[j] !== null && c.dispose?.());
+    keys = next.map(([k]) => k);
+    clips = next.map(([, c]) => c);
+    return clips;
+  }
+  setClips(CLIPS);
   const screens = buildScreens();
   screens.forEach((s) => scene.add(s.mesh));
 
@@ -649,14 +681,15 @@ export async function createTeaser(canvas) {
     dust.update(t);
     dust.points.material.opacity = 0.5 * v.dust * settings.dust;
     floor.material.opacity = 1 - settings.floorMirror;
+    mirror.visible = floor.visible = v.floor && !off.has('floor');
 
     // Each screen shows one clip at a time and cuts every `cutEvery` s.
     const ct = s.clipTime;
     const slot = v.cutEvery > 0 ? Math.floor(ct / v.cutEvery) : 0;
     const active = new Set();
     for (const sc of screens) {
-      const idx =
-        Math.floor(Math.abs(Math.sin((slot + 1) * 12.9898 + sc.seed * 78.233) * 43758.5453)) % clips.length;
+      const pool = clipPool(v.use, clips.length);
+      const idx = pool[Math.floor(Math.abs(Math.sin((slot + 1) * 12.9898 + sc.seed * 78.233) * 43758.5453)) % pool.length];
       const clip = clips[idx];
       const lvl = sc.kind === 'visible' ? v.clips * settings.clips : v.reflections * settings.reflections;
       sc.mesh.visible =
@@ -688,7 +721,6 @@ export async function createTeaser(canvas) {
   function render() {
     if (off.has('dust')) dust.points.visible = false;
     if (off.has('glow')) glow.visible = false;
-    if (off.has('floor')) mirror.visible = floor.visible = false;
     // Refresh the trophy's reflections without the trophy itself in them.
     trophy.visible = false;
     cubeCam.update(renderer, scene);
@@ -702,6 +734,11 @@ export async function createTeaser(canvas) {
     scene,
     setSize,
     update,
+    setClips,
+    /** The clips now in use (VideoClip.error says when a file failed). */
+    get clips() {
+      return clips;
+    },
     render,
     rebuildTrophy,
     setFreeCamera(on) {

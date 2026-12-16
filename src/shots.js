@@ -38,6 +38,8 @@ export function defaultShot(overrides = {}) {
     focus: 'look',
     rackStart: 1,
     rackEnd: 3,
+    use: '', // which clips this shot shows: "1, 3" (numbers in the clip list); empty = all
+    floor: true, // false = no floor: the trophy floats in a void of walls
     // The date: 'off', 'on', or 'type' (types out from revealStart, 3 s).
     reveal: 'off',
     revealStart: 0.5,
@@ -261,6 +263,24 @@ export function sampleShot(shot, t) {
       cutEvery: shot.cutEvery,
       fade,
       reveal,
+      floor: shot.floor !== false,
+      use: shot.use ?? '', // shots saved before the switch have none
     },
   };
+}
+
+/**
+ * The clip indices a shot may show, from its `use` text ("1, 3" or "2-4",
+ * numbered from 1). Numbers past the list are ignored; none left = all.
+ */
+export function clipPool(use, count) {
+  const out = new Set();
+  for (const part of String(use ?? '').split(',')) {
+    const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    for (let n = Math.min(a, b); n <= Math.max(a, b); n++) if (n >= 1 && n <= count) out.add(n - 1);
+  }
+  return out.size ? [...out].sort((x, y) => x - y) : [...Array(count).keys()];
 }

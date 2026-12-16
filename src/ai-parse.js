@@ -80,6 +80,9 @@ export function parseExplicit(input) {
       out.revealStart = num(m[1]);
     },
   );
+  // The floor: only when the request says so (the model isn't asked).
+  if (/\bno floor\b|\bwithout (?:a |the )?floor\b|\bfloor off\b|\bhide the floor\b|\bremove the floor\b|\b(?:in )?(?:a|the) void\b|\bfloating\b/.test(text)) out.floor = false;
+  else if (/\b(?:show|with|add|bring back) the floor\b|\bfloor (?:on|back|visible)\b/.test(text)) out.floor = true;
   if (!out.reveal) {
     if (/\bno date\b|\bwithout (?:the )?date\b|\bdate off\b|\bhide the date\b/.test(text)) out.reveal = 'off';
     else if (/\bdate types?\b|\btype(?:s)? (?:out )?the date\b|\btyping\b/.test(text)) out.reveal = 'type';

@@ -4,6 +4,8 @@ import { Output, Mp4OutputFormat, BufferTarget, CanvasSource, Quality, getFirstE
 import { PRESETS, defaultShot, sampleShot } from './shots.js';
 import { createTeaser, settings, TROPHY_CM } from './scene.js';
 import { aiShot, detectEngine, describeChanges } from './ai-shot.js';
+import { createClipLibrary } from './clip-library.js';
+import { addClipAudio } from './clip-audio.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -532,6 +534,17 @@ lookGui.onOpenClose((g) => {
   uiState.open.look = !g._closed;
   saveUi();
 });
+// The clip library sits between the shot and the look panels.
+const library = createClipLibrary({ container: $('panel'), before: lookGui.domElement, teaser, status, persist: !bare });
+if (!(uiState.open.clips ?? true)) library.gui.close();
+library.gui.onOpenClose((g) => {
+  if (g !== library.gui) return;
+  uiState.open.clips = !g._closed;
+  saveUi();
+});
+// The free camera and Set / View buttons live in the shot's Camera folder,
+// which is rebuilt with the shot: keep the one element and move it in.
+const camTools = $('camtools');
 const refreshGui = () => {
   [shotGui, lookGui].forEach((g) => g.controllersRecursive().forEach((c) => c.updateDisplay()));
   pairRows.forEach((r) => r.update());
@@ -682,9 +695,13 @@ function buildShotGui() {
     shotGui.title(`${String(current + 1).padStart(2, '0')} · ${s.name}`),
   );
   add(shotGui, s, 'duration', [0.5, 30, 0.5], 'duration (s)', 'How long the shot is.');
-  add(shotGui, s, 'ease', [['linear', 'inOut', 'out', 'in']], 'camera ease', 'How the camera moves from start to end: linear = constant speed, inOut = smooth start and stop, out = fast then slowing, in = slow then speeding up.');
-  pairRow(shotGui, s, { label: 'lens (°)', key: 'fov', min: 8, max: 90, step: 1, reset: 32, header: true,
+
+  const cam = folder(shotGui, 'Camera');
+  cam.$children.append(camTools);
+  add(cam, s, 'ease', [['linear', 'inOut', 'out', 'in']], 'camera ease', 'How the camera moves from start to end: linear = constant speed, inOut = smooth start and stop, out = fast then slowing, in = slow then speeding up.');
+  pairRow(cam, s, { label: 'lens (°)', key: 'fov', min: 8, max: 90, step: 1, reset: 32, header: true,
     help: 'Field of view at the start and end: 18 = long lens, 32 = normal, 45 = wide. Different = a zoom.' });
+  decorate(cam.add(freeCam, 'fov', 8, 90, 1).name('free cam lens').onChange(() => updateCamBadge()), 'Field of view of the free camera; Set start / Set end copy it into the shot.', 32);
 
   const light = folder(shotGui, 'Light');
   add(light, s, 'key', [0, 3, 0.05], 'key light', 'The white front light. 0 = silhouette, 1 = normal.');
@@ -695,7 +712,9 @@ function buildShotGui() {
   const sweepTo = add(light, s, 'sweepTo', [-4, 4, 0.1], 'sweep to x', 'Where the sweep light ends.');
   add(light, s, 'flashes', [], 'flashes at (s)', 'Light hits, in seconds from the start of the shot: "0.5, 1.25". Empty = none.');
 
-  const room = folder(shotGui, 'Clips');
+  const room = folder(shotGui, 'Room');
+  add(room, s, 'use', [], 'use clips', 'Which clips this shot shows, by their number in Clips · all shots: "1, 3" or "2-4". Empty = all of them.');
+  add(room, s, 'floor', [], 'floor', 'Off = no floor: the trophy floats in a void, with only the walls around it.');
   add(room, s, 'clips', [0, 2, 0.05], 'walls', 'Brightness of the video walls behind the trophy. 0 = dark, 0.5 = normal, 1 = bright.');
   add(room, s, 'reflections', [0, 3, 0.05], 'in the chrome', 'Brightness of the clips seen reflected in the trophy (from screens the camera never sees).');
   add(room, s, 'cutEvery', [0, 10, 0.25], 'cut every (s)', 'Seconds between clip changes on the walls. 0 = never cut.');
@@ -703,7 +722,8 @@ function buildShotGui() {
 
   const lens = folder(shotGui, 'Focus & finish');
   add(lens, s, 'aperture', [0, 10, 0.1], 'depth of field', 'How blurred things away from the focus get. 0 = all sharp, 3 = normal, 6+ = very soft.');
-  const focus = add(lens, s, 'focus', [['look', 'date', 'rack']], 'focus on', 'look = what the camera looks at; date = the date text; rack = pull focus from the subject to the date.');
+  // (Saved as 'date', the text's old name; shown as 'text'.)
+  const focus = add(lens, s, 'focus', [{ look: 'look', text: 'date', rack: 'rack' }], 'focus on', 'look = what the camera looks at; text = the on-screen text; rack = pull focus from the subject to the text.');
   const rackStart = add(lens, s, 'rackStart', [0, 30, 0.1], 'rack from (s)', 'When the focus pull starts.');
   const rackEnd = add(lens, s, 'rackEnd', [0, 30, 0.1], 'rack to (s)', 'When the focus pull ends.');
   add(lens, s, 'bloom', [0, 3, 0.05], 'bloom', 'Glow around bright highlights. 0.9 = normal.');
@@ -711,11 +731,13 @@ function buildShotGui() {
   add(lens, s, 'fadeIn', [0, 10, 0.1], 'fade in (s)', 'Fade from black at the start. 0 = none.');
   add(lens, s, 'fadeOut', [0, 10, 0.1], 'fade out (s)', 'Fade to black at the end. 0 = none.');
 
-  const date = folder(shotGui, 'Date');
-  const reveal = add(date, s, 'reveal', [['off', 'on', 'type']], 'date', 'off, on (shown the whole shot) or type (types out over 3 s).');
-  const revealStart = add(date, s, 'revealStart', [0, 30, 0.1], 'type from (s)', 'When the date starts typing out.');
+  const date = folder(shotGui, 'Text');
+  const reveal = add(date, s, 'reveal', [['off', 'on', 'type']], 'show', 'off, on (shown the whole shot) or type (types out over 3 s).');
+  const revealStart = add(date, s, 'revealStart', [0, 30, 0.1], 'type from (s)', 'When the text starts typing out.');
+  decorate(date.add(settings, 'textMain').name('main line'), 'The big line. The same in every shot.', SETTINGS_DEFAULT.textMain);
+  decorate(date.add(settings, 'textSub').name('small line'), 'The small line under the rule. The same in every shot.', SETTINGS_DEFAULT.textSub);
 
-  const nums = folder(shotGui, 'Camera position', false);
+  const nums = folder(cam, 'Position numbers', false);
   const AXES = ['x', 'y', 'z'];
   for (const k of ['pos', 'look'])
     AXES.forEach((axis, i) =>
@@ -759,7 +781,6 @@ decorate(
     }),
   'Resolution of the preview only (exports are always full quality). Lower = smoother playback.',
 );
-decorate(lookGui.add(freeCam, 'fov', 8, 90, 1).name('free camera lens (°)').onChange(() => updateCamBadge()), 'Field of view of the free camera; Set start / Set end copy it into the shot.', 32);
 lookAdd(lookGui, 'exposure', [0.2, 3, 0.05], 'exposure', 'Overall brightness of every shot.');
 const tg = folder(lookGui, 'Trophy', false);
 lookAdd(tg, 'wreathMm', [0.5, 40, 0.5], 'wreath (mm)', `Thickness of the wreath and controller, taking the trophy as ${TROPHY_CM} cm tall.`).onFinishChange(() => teaser.rebuildTrophy());
@@ -897,6 +918,8 @@ async function exportShots(indices) {
         onEncoderConfig: (c) => (mode = c.bitrateMode === 'quantizer' ? enc.label : `${Math.round(bitrate / 1e6)} Mbit/s target`),
       });
       output.addVideoTrack(source, { frameRate: fps });
+      // One audio track per video clip the shot uses (none for placeholders).
+      const audio = $('audio').checked ? await addClipAudio(output, s, teaser.clips) : null;
       await output.start();
       const frames = Math.round(s.duration * fps);
       const started = performance.now();
@@ -915,15 +938,20 @@ async function exportShots(indices) {
           await new Promise((r) => setTimeout(r)); // let the page breathe
         }
       }
+      if (audio?.tracks.length) {
+        status(`Exporting shot ${n + 1}/${indices.length} (${s.name}): audio, ${audio.tracks.length} track${audio.tracks.length > 1 ? 's' : ''}…`);
+        await audio.write();
+      }
       await output.finalize();
       const buffer = output.target.buffer;
-      results.push({ bytes: buffer.byteLength, seconds: s.duration, mode });
+      results.push({ bytes: buffer.byteLength, seconds: s.duration, mode, audio: audio?.tracks.length ?? 0 });
       download(new Blob([buffer], { type: 'video/mp4' }), `${fileBase(i)}_${w}x${h}_${fps}fps.mp4`);
     }
     const bytes = results.reduce((a, r) => a + r.bytes, 0);
     const secs = results.reduce((a, r) => a + r.seconds, 0);
+    const tracks = Math.max(...results.map((r) => r.audio));
     status(
-      `Done: ${indices.length} shot${indices.length > 1 ? 's' : ''} · ${codec === 'avc' ? 'H.264' : codec.toUpperCase()}, ${results[0].mode} · ${Math.round((bytes * 8) / secs / 1e6)} Mbit/s · ${(bytes / 1e6).toFixed(0)} MB.`,
+      `Done: ${indices.length} shot${indices.length > 1 ? 's' : ''} · ${codec === 'avc' ? 'H.264' : codec.toUpperCase()}, ${results[0].mode} · ${Math.round((bytes * 8) / secs / 1e6)} Mbit/s · ${(bytes / 1e6).toFixed(0)} MB${tracks ? ` · up to ${tracks} audio track${tracks > 1 ? 's' : ''} (one per clip)` : ''}.`,
     );
   } catch (err) {
     status(`Export failed: ${err.message}`);

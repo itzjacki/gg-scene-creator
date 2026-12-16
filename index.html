@@ -583,6 +583,101 @@
         cursor: ew-resize !important;
         user-select: none;
       }
+      /* Camera folder: free camera toggle and the start / end buttons. */
+      #camtools {
+        padding: 4px var(--padding, 6px) 6px;
+        font-size: 11px;
+      }
+      #camtools .cam-free {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #b8b2ab;
+        height: 22px;
+        cursor: pointer;
+      }
+      #camtools .cam-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        margin-top: 4px;
+      }
+      #camtools button {
+        padding: 3px 4px;
+        font-size: 11px;
+      }
+      /* Clip library. */
+      #panel .cliplib {
+        padding: 4px var(--padding, 6px) 8px;
+        font-size: 11px;
+      }
+      #panel .cliplib-head,
+      #panel .cliplib-row {
+        display: grid;
+        grid-template-columns: 20px 1fr 54px 18px;
+        gap: 4px;
+        align-items: center;
+      }
+      #panel .cliplib-head {
+        color: var(--muted);
+        font-size: 9px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 2px;
+      }
+      #panel .cliplib-row {
+        margin: 3px 0;
+      }
+      #panel .cliplib-n {
+        color: var(--muted);
+      }
+      #panel .cliplib select,
+      #panel .cliplib input[type='number'] {
+        min-width: 0;
+        width: 100%;
+        height: 22px;
+        border: 0;
+        border-radius: 2px;
+        background: #26272a;
+        color: var(--text);
+        font: inherit;
+      }
+      #panel .cliplib input[type='number']:disabled {
+        opacity: 0.35;
+      }
+      #panel .cliplib-del {
+        padding: 0;
+        height: 22px;
+        border: 0;
+        background: none;
+        color: #5c5a57;
+      }
+      #panel .cliplib-del:hover {
+        color: var(--accent);
+      }
+      #panel .cliplib-err {
+        margin: 0 0 4px 24px;
+        color: var(--accent);
+        font-size: 10px;
+      }
+      #panel .cliplib-tools {
+        display: flex;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      #panel .cliplib-tools button {
+        padding: 3px 6px;
+        font-size: 11px;
+      }
+      #panel .cliplib-note {
+        margin-top: 6px;
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 1.4;
+      }
+      #panel .cliplib-drop {
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
       body.bare #bar,
       body.bare #side,
       body.bare #panel {
@@ -669,11 +764,6 @@
         <span id="readout"></span>
       </div>
       <div class="row">
-        <label><input id="free" type="checkbox" /> Free camera (drag / right-drag / scroll)</label>
-        <button id="gofrom">View start</button>
-        <button id="goto">View end</button>
-        <button id="setfrom" title="Use the free camera's view as the shot's first frame">Set start</button>
-        <button id="setto" title="Use the free camera's view as the shot's last frame">Set end</button>
         <button id="still">Save still (PNG)</button>
         <span style="flex: 1"></span>
         <select id="res">
@@ -698,6 +788,9 @@
           <option value="ssaa" selected>AA: 2× supersample</option>
           <option value="msaa">AA: MSAA (faster)</option>
         </select>
+        <label title="Each video clip the shot uses gets its own audio track in the MP4, named after the clip."
+          ><input id="audio" type="checkbox" checked /> audio</label
+        >
         <button id="export">Export shot</button>
         <button id="exportall">Export all</button>
       </div>
@@ -706,6 +799,18 @@
       </div>
     </div>
     <div id="panel"></div>
+    <!-- Moved into the shot panel's Camera folder by main.js. -->
+    <div id="camtools">
+      <label class="cam-free" title="Look around with the mouse: drag to orbit, right-drag to pan, scroll to zoom."
+        ><input id="free" type="checkbox" /> free camera</label
+      >
+      <div class="cam-grid">
+        <button id="gofrom" title="Show the shot's first frame in the free camera">View start</button>
+        <button id="goto" title="Show the shot's last frame in the free camera">View end</button>
+        <button id="setfrom" title="Use the free camera's view as the shot's first frame">Set start</button>
+        <button id="setto" title="Use the free camera's view as the shot's last frame">Set end</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

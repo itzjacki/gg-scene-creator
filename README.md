@@ -22,8 +22,9 @@ Use Chrome or Edge: export needs WebCodecs.
   from the built-in ones (`src/shots.js`).
 - **A shot is a camera move**: from a start view to an end view over its
   duration, with an ease. To set one up:
-  1. Tick **Free camera** and frame the start (drag to orbit, right-drag to
-     pan, scroll to dolly; the lens is "free camera fov" in Look).
+  1. In the shot panel's **Camera** folder, tick **free camera** and frame
+     the start (drag to orbit, right-drag to pan, scroll to dolly; the lens
+     is "free cam lens" just below).
   2. **Set start**. Move to the end framing. **Set end**.
   3. Untick Free camera and press **Play** to see the move.
 
@@ -34,22 +35,29 @@ Use Chrome or Edge: export needs WebCodecs.
      in the panel.
      **View start / View end** jump the free camera back to either end.
 - **Shot panel** (right): everything else about the shot: duration, lens,
-  lights (key, red rim, glow, a sweeping spotlight), how bright the video
+  lights (key, red rim, glow, a sweeping spotlight), the floor (turn it
+  off under Room for a trophy floating in a void of walls; the AI Director
+  does this for "no floor" or "in a void"), how bright the video
   walls and the reflected clips are, how often the clips cut, depth of field,
-  focus (on the trophy, on the date, or a rack between them), fades, light
-  flashes at given times, and the date (off, on, or typing out).
+  focus (on the trophy, on the text, or a rack between them), fades, light
+  flashes at given times, which clips the shot shows (**use clips** under
+  Room: "1, 3" or "2-4", empty = all), and the text (off, on, or typing
+  out). The text's two lines (**main line**, **small line**) are edited
+  in the Text folder and are the same in every shot.
   Hover a control for what it does and its normal value; double-click its
   name to reset it. Controls that do nothing right now are hidden (sweep
   from/to while the sweep light is off, rack times unless focus is rack,
-  type time unless the date types out). Folders stay open or closed as you
+  type time unless the text types out). Folders stay open or closed as you
   left them, across shots and reloads.
   Values with a start and an end (the lens, and camera / target x, y, z
-  under Camera position) sit side by side on one row. The padlock between
+  under Camera → Position numbers) sit side by side on one row. The padlock between
   them locks the pair: the end takes the start's value and the two stay in
   sync. **Set start / Set end** take the whole view, so they turn the
   shot's locks off (and say which). Drag a number sideways to scrub
   (Shift = finer), or click it to type; arrow keys step (Shift = ×10).
-- **Look · all shots** (below the shot panel, closed at first): trophy
+- **Clips · all shots** (below the shot panel): which video each numbered
+  clip plays and its in point. See "Bringing in real video" below.
+- **Look · all shots** (below the clips, closed at first): trophy
   thickness, colour and finish, the clip layout, bloom, floor mirror.
 - **Export shot / Export all**: MP4 (H.264) per shot at 1080p/1440p/4K
   and 24–60 fps. Each frame is fully rendered before it's encoded, so it's
@@ -65,6 +73,12 @@ Use Chrome or Edge: export needs WebCodecs.
   every frame, which no encoder can compress (it made files several times
   bigger, or blotchy at a fixed bitrate). Add grain in your editor.
   The status line shows the bitrate and size of each export.
+  - **audio** (on by default): every video clip the shot uses gets its own
+    AAC audio track in the MP4, named after the clip ("Clip 01 ·
+    file.mp4"), so you can mix them in the edit. Each track is that clip's
+    sound over the whole shot, in sync with its picture (from the in point
+    plus the shot's clip offset, looping as the picture does), whether or
+    not the clip is on screen at that moment. Placeholders have no sound.
 
 ## AI Director
 
@@ -152,16 +166,23 @@ Depth of field decides how blurred the walls are.
 
 ## Bringing in real video
 
-A `<video>` element can be a texture, and `src/clips.js` (`VideoClip`)
-already handles it:
+In **Clips · all shots** (right panel), each numbered clip plays a video
+file or a placeholder:
 
-1. Put files in `public/clips/`.
-2. In `src/config.js`, set a clip's `src` and `in` (start point in the file,
-   seconds): `{ src: '/clips/s3-final.mp4', in: 12.5, look: 'racing' }`.
-   Real clips and placeholders can be mixed.
+1. **Add video files…** (or drop files on that section) copies them into
+   `public/clips/` and puts them in the first clips still showing a
+   placeholder. Files you copy into `public/clips/` yourself appear in the
+   menus after **↻**.
+2. Pick a file per clip in its menu and set its **in** point (where in the
+   file it starts, seconds). At the end of the file it loops back to the
+   in point. **+ Clip** / **×** add and remove clips (up to 12).
+3. In a shot, **use clips** under Room limits it to some of them.
 
-Each shot's "clip time offset" is where in the clips it starts, so different
-shots can show different moments.
+The list is kept in the browser; `CLIPS` in `src/config.js` is only the
+starting point. Adding and listing files goes through a small endpoint in
+`vite.config.js`, so it needs `npm run dev` (restart it once after
+updating, since the endpoint is new). If a file can't be played, its clip
+shows the placeholder and the panel says why.
 
 - **Preview** plays the video normally and re-syncs it if it drifts.
 - **Export** seeks the video to the exact time for every frame and waits for
@@ -174,10 +195,11 @@ Tips for the files:
   `ffmpeg -i in.mov -c:v libx264 -crf 18 -g 15 -vf scale=-2:1080 -an out.mp4`
 - **Trim first.** A short excerpt seeks faster than a long VOD.
 
-## The date
+## The text
 
-`REVEAL` in `src/config.js`. **The text there is a placeholder**; write the
-real date and line.
+Edit it in the shot panel's **Text** folder (main line, small line); it's
+the same in every shot. `REVEAL` in `src/config.js` is only the starting
+text (a placeholder). Long lines shrink to fit.
 
 ## Files
 
@@ -186,7 +208,9 @@ real date and line.
 - `src/scene.js`: trophy, lights, walls, floor, post (depth of field, bloom,
   vignette).
 - `src/clips.js`: placeholder clips and the video clip.
-- `src/config.js`: the clip list and the date text.
+- `src/clip-library.js`: the Clips panel; `src/clip-audio.js`: the
+  exports' per-clip audio tracks.
+- `src/config.js`: the starting clip list and text.
 - `src/main.js`: the tool's UI and the MP4 export.
 - `src/ai-shot.js`: the AI Director box (schema, prompt, both engines, camera
   words → positions); `src/ai-parse.js` reads stated values from the

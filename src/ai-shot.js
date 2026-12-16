@@ -536,6 +536,7 @@ const CHANGE_LABELS = {
   flashes: 'flashes',
   reveal: 'date',
   revealStart: 'date',
+  floor: 'floor',
 };
 /** What differs between two shots, in words ("key light", "walls", …). */
 export function describeChanges(before, after) {
@@ -602,6 +603,7 @@ export function toShot(a, current = null) {
   s.ease = oneOf(a.ease, ['linear', 'inOut', 'out', 'in'], base.ease);
   s.focus = oneOf(a.focus, ['look', 'date', 'rack'], base.focus);
   s.reveal = oneOf(a.reveal, ['off', 'on', 'type'], base.reveal);
+  if (typeof a.floor === 'boolean') s.floor = a.floor;
   if (s.rackEnd < s.rackStart) [s.rackStart, s.rackEnd] = [s.rackEnd, s.rackStart];
   // Keep the rack and the date inside the shot.
   s.rackEnd = Math.min(s.rackEnd, s.duration);

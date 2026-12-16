@@ -16,7 +16,7 @@ const hash = (n) => {
   return s - Math.floor(s);
 };
 
-const LOOKS = {
+export const LOOKS = {
   racing(g, t) {
     const sky = g.createLinearGradient(0, 0, 0, H * 0.5);
     sky.addColorStop(0, '#0b2a5a');
@@ -183,46 +183,91 @@ export class PlaceholderClip {
  * time and waits until that frame is decoded, so the output is frame-
  * accurate however slowly the scene renders. For live preview it only
  * re-seeks when it drifts.
+ *
+ * Time t runs from the clip's in point and loops back to the in point (not
+ * the file's start) at the end. If the file can't be loaded or decoded, the
+ * clip shows its placeholder instead and `error` says why.
  */
 export class VideoClip {
-  constructor(index, src, inPoint = 0) {
+  constructor(index, src, inPoint = 0, look = 'racing') {
     this.index = index;
-    this.in = inPoint;
+    this.src = src;
+    this.in = Math.max(0, Number(inPoint) || 0);
+    this.error = null;
+    this.fallback = new PlaceholderClip(index, look);
     const v = (this.video = document.createElement('video'));
-    v.src = src;
     v.muted = true;
     v.playsInline = true;
-    v.loop = true;
     v.preload = 'auto';
     v.crossOrigin = 'anonymous';
-    this.texture = new THREE.VideoTexture(v);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.ready = new Promise((res, rej) => {
-      v.addEventListener('loadeddata', res, { once: true });
-      v.addEventListener('error', () => rej(new Error(`Could not load ${src}`)), { once: true });
+    this.videoTexture = new THREE.VideoTexture(v);
+    this.videoTexture.colorSpace = THREE.SRGBColorSpace;
+    this.texture = this.videoTexture;
+    this.ready = new Promise((res) => {
+      v.addEventListener('loadeddata', () => res(true), { once: true });
+      v.addEventListener(
+        'error',
+        () => {
+          const codes = { 1: 'loading was stopped', 2: 'network error', 3: 'the file could not be decoded', 4: 'the format is not supported' };
+          this.fail(codes[v.error?.code] ?? 'it could not be loaded');
+          res(false);
+        },
+        { once: true },
+      );
     });
+    v.src = src;
   }
 
+  fail(reason) {
+    this.error = `${this.src}: ${reason}`;
+    this.texture = this.fallback.texture;
+    this.video.removeAttribute('src');
+    this.video.load();
+    console.warn(`Clip ${this.index + 1} falls back to its placeholder: ${this.error}`);
+  }
+
+  /** Seconds into the file for clip time t: from the in point, looping back to it. */
   localTime(t) {
-    const d = this.video.duration || 1;
-    return (this.in + t) % d;
+    const d = this.video.duration;
+    if (!Number.isFinite(d) || d <= 0) return this.in;
+    const start = this.in < d ? this.in : 0;
+    const span = d - start;
+    // Stay a hair before the end so the last frame isn't past the file.
+    return start + Math.min((((t % span) + span) % span), Math.max(0, span - 1e-3));
   }
 
   async prepare(t, exact = false) {
-    await this.ready;
+    if (!(await this.ready) || this.error) return this.fallback.prepare(t);
     const target = this.localTime(t);
     const v = this.video;
     if (!exact) {
       if (v.paused) v.play().catch(() => {});
-      if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target;
+      // Looping by hand (from the in point, not 0): jump back when the file ends.
+      if (Math.abs(v.currentTime - target) > 0.25 || v.ended) v.currentTime = target;
       return;
     }
     v.pause();
-    if (Math.abs(v.currentTime - target) < 1e-3) return;
+    if (Math.abs(v.currentTime - target) < 1e-3 && v.readyState >= 2) return;
     await new Promise((res) => {
-      // requestVideoFrameCallback fires once the seeked frame is presentable.
-      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => res());
-      else v.addEventListener('seeked', () => res(), { once: true });
+      let done = false;
+      const finish = () => {
+        if (!done) (done = true), res();
+      };
+      // 'seeked' always fires, even when the seek lands on the frame already
+      // shown. requestVideoFrameCallback (when there is one) waits for the
+      // frame to be presentable, but only fires for a new frame, so it gets a
+      // short grace period rather than an open-ended wait.
+      v.addEventListener(
+        'seeked',
+        () => {
+          if (!v.requestVideoFrameCallback) return finish();
+          v.requestVideoFrameCallback(finish);
+          setTimeout(finish, 120);
+        },
+        { once: true },
+      );
+      // A seek that never completes (a broken file) mustn't hang the export.
+      setTimeout(finish, 5000);
       v.currentTime = target;
     });
     this.texture.needsUpdate = true;
@@ -230,5 +275,12 @@ export class VideoClip {
 
   pause() {
     this.video.pause();
+  }
+
+  dispose() {
+    this.video.removeAttribute('src');
+    this.video.load();
+    this.videoTexture.dispose();
+    this.fallback.texture.dispose();
   }
 }
