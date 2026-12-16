@@ -1,9 +1,9 @@
 import GUI from 'lil-gui';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Output, Mp4OutputFormat, BufferTarget, CanvasSource, getFirstEncodableVideoCodec } from 'mediabunny';
+import { Output, Mp4OutputFormat, BufferTarget, CanvasSource, Quality, getFirstEncodableVideoCodec } from 'mediabunny';
 import { PRESETS, defaultShot, sampleShot } from './shots.js';
 import { createTeaser, settings, TROPHY_CM } from './scene.js';
-import { aiShot, detectEngine } from './ai-shot.js';
+import { aiShot, detectEngine, describeChanges } from './ai-shot.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -26,6 +26,7 @@ const load = (key) => {
 // Headless renders always use the presets, so they don't depend on what's saved.
 let shots = (!bare && load(SHOTS_KEY)) || clone(PRESETS);
 shots = shots.map((s) => defaultShot(s)); // fills fields added since it was saved
+const SETTINGS_DEFAULT = clone(settings); // for double-click reset in the panel
 if (!bare) Object.assign(settings, load(SETTINGS_KEY) ?? {});
 let current = 0;
 let t = 0;
@@ -79,21 +80,38 @@ function setFree(on) {
     teaser.camera.position.set(...s.camera.pos);
     controls.target.set(...s.camera.look);
     freeCam.fov = Math.round(s.camera.fov);
-    gui.controllersRecursive().forEach((c) => c.updateDisplay());
+    refreshGui();
   }
+  updateCamBadge();
 }
+const END_NAME = { from: 'start', to: 'end' };
+/**
+ * Setting a start or end from the view turns off the shot's locks: the view
+ * is the new value, and a locked pair would silently change the other end.
+ */
 function viewToShot(which) {
+  const s = shot();
   const p = teaser.camera.position;
   const l = controls.target;
   const r = (v) => Math.round(v * 1000) / 1000;
-  shot()[which] = {
+  const before = clone(s[which]);
+  s[which] = {
     pos: [r(p.x), r(p.y), r(p.z)],
     look: [r(l.x), r(l.y), r(l.z)],
     fov: freeCam.fov,
   };
+  const unlocked = Object.keys(s.locks ?? {}).filter((id) => s.locks[id]);
+  delete s.locks;
   save();
   buildShotGui();
-  status(`Shot ${which === 'from' ? 'start' : 'end'} set from the view.`);
+  // Flash the numbers that changed, in that end's column.
+  const changed = pairRows.filter((row) => row.differs(before, s[which]));
+  for (const row of changed) row.flash(which);
+  const what = END_NAME[which];
+  const unlockNote = unlocked.length ? ` Unlocked ${listJoin(unlocked.map(lockLabel))}.` : '';
+  status(`Shot ${what} set from the view.${unlockNote}`);
+  flashStage(`${what.toUpperCase()} SET`, unlocked.length ? `unlocked ${listJoin(unlocked.map(lockLabel))}` : '');
+  updateCamBadge();
 }
 function goTo(which) {
   const v = shot()[which];
@@ -101,7 +119,63 @@ function goTo(which) {
   teaser.camera.position.set(...v.pos);
   controls.target.set(...v.look);
   freeCam.fov = v.fov;
-  gui.controllersRecursive().forEach((c) => c.updateDisplay());
+  refreshGui();
+  updateCamBadge();
+}
+const listJoin = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
+const lockLabel = (id) => {
+  const m = id.match(/^(pos|look)(\d)$/);
+  return m ? `${m[1] === 'pos' ? 'camera' : 'target'} ${'xyz'[+m[2]]}` : id === 'fov' ? 'lens' : id;
+};
+
+// Where the free camera is, relative to the shot's start and end: a badge
+// on the preview, so it's clear what Set start / Set end will replace.
+function camAt() {
+  const s = shot();
+  const p = teaser.camera.position.toArray();
+  const l = controls.target.toArray();
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.005);
+  for (const end of ['from', 'to'])
+    if (near(p, s[end].pos) && near(l, s[end].look) && Math.round(freeCam.fov) === Math.round(s[end].fov)) return end;
+  return null;
+}
+function updateCamBadge() {
+  const badge = $('cam-badge');
+  const on = controls.enabled;
+  badge.hidden = !on;
+  if (!on) return;
+  const at = camAt();
+  const same = at && camAtBoth();
+  badge.dataset.at = at ?? 'free';
+  badge.querySelector('.where').textContent = same
+    ? 'AT START = END'
+    : at
+      ? `AT ${END_NAME[at].toUpperCase()}`
+      : 'MOVED';
+  badge.querySelector('.hint').textContent = same
+    ? 'start and end are the same view: no camera move'
+    : at
+      ? `this is the shot's ${END_NAME[at]} frame`
+      : 'not saved: Set start or Set end to keep this view';
+  $('setfrom').classList.toggle('is-here', at === 'from' || same);
+  $('setto').classList.toggle('is-here', at === 'to' || same);
+}
+function camAtBoth() {
+  const s = shot();
+  const eq = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.005);
+  return eq(s.from.pos, s.to.pos) && eq(s.from.look, s.to.look) && s.from.fov === s.to.fov;
+}
+controls.addEventListener('change', () => updateCamBadge());
+let stageFlashTimer;
+function flashStage(title, sub = '') {
+  const el = $('stage-flash');
+  el.querySelector('.t').textContent = title;
+  el.querySelector('.s').textContent = sub;
+  el.classList.remove('show');
+  void el.offsetWidth; // restart the animation
+  el.classList.add('show');
+  clearTimeout(stageFlashTimer);
+  stageFlashTimer = setTimeout(() => el.classList.remove('show'), 1600);
 }
 
 // ---- shot list -------------------------------------------------------------
@@ -110,15 +184,21 @@ function renderList() {
   list.innerHTML = '';
   shots.forEach((s, i) => {
     const li = document.createElement('li');
-    li.className = i === current ? 'on' : '';
-    li.innerHTML = `<span class="n">${String(i + 1).padStart(2, '0')}</span><span class="name"></span><span class="d">${s.duration}s</span>`;
-    li.querySelector('.name').textContent = s.name;
+    li.className = [i === current && 'on', s.aiNew && 'new'].filter(Boolean).join(' ');
+    li.innerHTML = `<span class="n">${String(i + 1).padStart(2, '0')}</span><span class="name"><span class="tag">NEW</span><span></span></span><span class="d">${s.duration}s</span>`;
+    li.querySelector('.name span:last-child').textContent = s.name;
+    if (s.aiNew) li.title = 'Added by AI Director; click to open';
     li.onclick = () => select(i);
     list.append(li);
   });
 }
 function select(i) {
   current = Math.max(0, Math.min(shots.length - 1, i));
+  // Opening a shot the AI added clears its NEW mark.
+  if (shots[current]?.aiNew) {
+    delete shots[current].aiNew;
+    save();
+  }
   t = 0;
   renderList();
   buildShotGui();
@@ -173,7 +253,7 @@ $('file').onchange = async (e) => {
   teaser.rebuildTrophy();
   save();
   select(0);
-  gui.controllersRecursive().forEach((c) => c.updateDisplay());
+  refreshGui();
 };
 $('reset').onclick = () => {
   if (!confirm('Replace all shots with the presets? (Save JSON first to keep yours.)')) return;
@@ -183,70 +263,163 @@ $('reset').onclick = () => {
 };
 
 // ---- AI shot ---------------------------------------------------------------
+// One status panel shows one state at a time:
+//   idle · download · load · think · write  (busy, with a bar)
+//   done · error · stopped · hint
 let aiEngine = null;
 let aiBusy = null; // AbortController while a request runs
-let aiUndo = null; // { shots, current } before the last AI change
-const aiStatus = (msg) => ($('ai-status').textContent = msg);
+let aiUndo = null; // { added } or { changed, before }: undoes only the AI's own shot
+let aiLast = null; // { mode, text } of the last request, for Try again
+let aiAdded = null; // the shot the last "New shot" added, for Open it
+let aiTimer = null;
+let aiStarted = 0;
+
+const BUSY = {
+  download: 'DOWNLOADING MODEL',
+  load: 'LOADING MODEL',
+  think: 'THINKING',
+};
+const IDLE_LABEL = { done: 'DONE', error: "DIDN'T WORK", stopped: 'STOPPED', hint: 'NOTE', nochange: 'NO CHANGE' };
+
+function setState(state, { detail = '', fraction = null, raw = '', actions = [] } = {}) {
+  const box = $('ai-state');
+  const busy = state in BUSY;
+  box.dataset.state = state;
+  box.classList.toggle('busy', busy);
+  box.classList.toggle('indeterminate', busy && fraction === null);
+  $('ai-state-label').textContent = BUSY[state] ?? IDLE_LABEL[state] ?? '';
+  $('ai-state-detail').textContent = detail;
+  $('ai-bar-fill').style.width = fraction === null ? '' : `${Math.round(fraction * 100)}%`;
+  $('ai-state-more').hidden = !raw;
+  $('ai-state-more').open = false;
+  $('ai-state-raw').textContent = raw;
+  for (const a of ['open', 'retry', 'undo']) $(`ai-${a}`).hidden = !actions.includes(a);
+  if (!busy) $('ai-state-time').textContent = '';
+}
+
+function onAiProgress(p) {
+  if (p.phase === 'download') {
+    const mb = p.total ? ` of ${Math.round(p.total / 1e6)} MB` : '';
+    setState('download', {
+      fraction: p.fraction,
+      detail: `${Math.round(p.fraction * 100)}%${mb}. Only the first time; it's cached after.`,
+    });
+    // From the cache it's quick: call it loading.
+    if (!p.fromNetwork) $('ai-state-label').textContent = BUSY.load;
+  } else if (p.phase === 'load') setState('load');
+  // Reading and writing are one state to the user: the label, bar and timer.
+  else if ((p.phase === 'think' || p.phase === 'write') && $('ai-state').dataset.state !== 'think') setState('think');
+}
+
+/** A plain-language reason, plus the raw error for Details. */
+function explain(err) {
+  const m = err.message ?? String(err);
+  if (/valid JSON|garbage/.test(m))
+    return "The model's answer couldn't be read. Try again, or rephrase the description.";
+  if (/WebGPU/.test(m)) return m;
+  if (/worker failed/.test(m)) return 'The AI could not start. Reload the page and try again.';
+  if (/quota|storage|space/i.test(m)) return 'Not enough disk space to store the model.';
+  if (/network|fetch|Failed to load/i.test(m)) return 'The model could not be downloaded. Check the connection and try again.';
+  return 'Something went wrong running the model. Try again.';
+}
+
 const aiButtons = (on) => ['ai-new', 'ai-edit'].forEach((id) => ($(id).disabled = !on));
 const aiReady = detectEngine().then((e) => {
   aiEngine = e;
-  if (!e) {
-    aiButtons(false);
-    aiStatus(
-      'No on-device model here: needs Chrome 148+ (built-in AI) or a browser with WebGPU. In Firefox, check about:support → WebGPU.',
-    );
-  } else if (e.id === 'chrome') {
-    aiStatus(
-      e.state === 'available'
-        ? "Chrome's built-in model, ready."
-        : "Chrome's built-in model; it downloads on first use.",
-    );
+  const note = $('ai-note');
+  if (e?.id === 'chrome') {
+    $('ai-engine').textContent = 'Gemini Nano';
+    $('ai-engine').title = "Chrome's built-in AI model, running on this computer";
+    if (e.state !== 'available') {
+      note.hidden = false;
+      note.textContent = 'Chrome downloads its model the first time you use this (a few GB, once).';
+    }
+    return;
+  }
+  $('ai-engine').textContent = e?.gpu ? 'Gemma 3 1B' : '';
+  $('ai-engine').title = 'A small open AI model, running in this browser on your GPU';
+  note.hidden = false;
+  if (e?.gpu) {
+    note.textContent =
+      'Works best in Chrome 148+, which has a stronger model built in. Here a smaller one runs on your GPU (860 MB download, once).';
   } else {
-    aiStatus('In-browser model (WebGPU). The first use downloads about 1 GB, then it is cached.');
+    note.classList.add('blocked');
+    note.textContent =
+      "This browser can't run the AI: it needs Chrome 148+ (best), or a browser with WebGPU (in Firefox, check about:support → WebGPU).";
+    aiButtons(false);
   }
 });
 
-async function runAi(mode) {
+async function runAi(mode, text = $('ai-text').value.trim()) {
   if (aiBusy) {
     aiBusy.abort();
     return;
   }
-  const text = $('ai-text').value.trim();
   if (!text) {
-    aiStatus('Describe the shot first.');
+    setState('hint', { detail: 'Describe the shot in the box first.' });
+    $('ai-text').focus();
     return;
   }
   await aiReady;
-  if (!aiEngine) return;
+  if (!aiEngine || $('ai-new').disabled) return;
+  aiLast = { mode, text };
   aiBusy = new AbortController();
   const btn = $(mode === 'new' ? 'ai-new' : 'ai-edit');
   const label = btn.textContent;
   btn.textContent = 'Stop';
   $(mode === 'new' ? 'ai-edit' : 'ai-new').disabled = true;
-  aiStatus('Thinking…');
-  const started = performance.now();
+  aiStarted = performance.now();
+  setState('think');
+  aiTimer = setInterval(() => {
+    $('ai-state-time').textContent = `${Math.floor((performance.now() - aiStarted) / 1000)} s`;
+  }, 250);
   try {
     const result = await aiShot(text, {
       engine: aiEngine,
       current: mode === 'edit' ? shot() : null,
-      onProgress: aiStatus,
+      onProgress: onAiProgress,
       signal: aiBusy.signal,
     });
-    aiUndo = { shots: clone(shots), current };
-    if (mode === 'new') shots.splice(current + 1, 0, result);
-    else shots[current] = result;
-    save();
-    select(mode === 'new' ? current + 1 : current);
-    $('ai-undo').hidden = false;
-    const secs = ((performance.now() - started) / 1000).toFixed(1);
-    aiStatus(`${mode === 'new' ? 'Added' : 'Changed'} "${result.name}" (${secs}s). Tweak it on the right, or Undo.`);
+    const secs = ((performance.now() - aiStarted) / 1000).toFixed(1);
+    if (mode === 'new') {
+      // At the bottom, marked NEW until it's opened; the selection stays.
+      result.aiNew = true;
+      shots.push(result);
+      aiAdded = result;
+      aiUndo = { added: result };
+      save();
+      renderList();
+      setState('done', {
+        detail: `Added "${result.name}" as shot ${shots.length} (${secs} s).`,
+        actions: ['open', 'undo'],
+      });
+      // After the panel above has its new height, so the list's size is final.
+      requestAnimationFrame(() => ($('shots').scrollTop = $('shots').scrollHeight));
+    } else {
+      const changed = describeChanges(shot(), result);
+      if (!changed.length) {
+        setState('nochange', {
+          detail: 'The model left the shot as it was. Try saying it more directly, e.g. "key light 0.3" or "cut every 1 s".',
+          actions: ['retry'],
+        });
+        return;
+      }
+      aiUndo = { changed: result, before: shots[current] };
+      shots[current] = result;
+      save();
+      select(current);
+      const list = changed.length > 1 ? `${changed.slice(0, -1).join(', ')} and ${changed.at(-1)}` : changed[0];
+      setState('done', { detail: `Changed ${list} (${secs} s).`, actions: ['undo'] });
+    }
   } catch (err) {
-    if (err.name === 'AbortError') aiStatus('Stopped.');
+    if (err.name === 'AbortError') setState('stopped', { detail: 'Nothing was changed.', actions: ['retry'] });
     else {
-      aiStatus(`AI failed: ${err.message}`);
       console.error(err);
+      setState('error', { detail: explain(err), raw: err.message ?? String(err), actions: ['retry'] });
     }
   } finally {
+    clearInterval(aiTimer);
+    $('ai-state-time').textContent = '';
     aiBusy = null;
     btn.textContent = label;
     aiButtons(true);
@@ -254,14 +427,27 @@ async function runAi(mode) {
 }
 $('ai-new').onclick = () => runAi('new');
 $('ai-edit').onclick = () => runAi('edit');
+$('ai-retry').onclick = () => aiLast && runAi(aiLast.mode, aiLast.text);
+$('ai-open').onclick = () => {
+  const i = shots.indexOf(aiAdded);
+  if (i >= 0) select(i);
+  $('ai-open').hidden = true;
+};
 $('ai-undo').onclick = () => {
   if (!aiUndo) return;
-  shots = aiUndo.shots;
+  // Only the AI's own shot: other edits made since stay.
+  const i = shots.indexOf(aiUndo.added ?? aiUndo.changed);
+  if (i >= 0) {
+    if (aiUndo.added) {
+      shots.splice(i, 1);
+      if (current > i || current >= shots.length) current = Math.max(0, current - 1);
+    } else shots[i] = aiUndo.before;
+  }
   aiUndo = null;
-  $('ai-undo').hidden = true;
+  aiAdded = null;
   save();
-  select(current >= shots.length ? shots.length - 1 : current);
-  aiStatus('Undone.');
+  select(current);
+  setState('done', { detail: i >= 0 ? 'Undone.' : 'That shot is already gone; nothing to undo.' });
 };
 $('ai-text').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) runAi('new');
@@ -305,89 +491,296 @@ addEventListener('keydown', (e) => {
 });
 
 // ---- GUI -----------------------------------------------------------------
-const gui = new GUI({ title: 'Shot', width: 300 });
-let shotFolder = null;
-function buildShotGui() {
-  shotFolder?.destroy();
-  const s = shot();
-  const f = (shotFolder = gui.addFolder(`${String(current + 1).padStart(2, '0')} · ${s.name}`));
-  f.onChange(() => {
+// The panel on the right: the selected shot on top, the look shared by all
+// shots below. Every control has a tooltip; double-clicking a control's name
+// resets it. Folders stay open or closed across shots and reloads.
+const UI_KEY = 'gg-s5-ui';
+const uiState = load(UI_KEY) ?? { open: {} };
+const saveUi = () => !bare && localStorage.setItem(UI_KEY, JSON.stringify(uiState));
+function folder(parent, title, openByDefault = true) {
+  const f = parent.addFolder(title);
+  // Keyed by panel, not by the shot's title, so it carries across shots.
+  const key = `${parent === shotGui ? 'shot' : parent === lookGui ? 'look' : parent._title}/${title}`;
+  if (!(uiState.open[key] ?? openByDefault)) f.close();
+  f.onOpenClose((g) => {
+    if (g !== f) return;
+    uiState.open[key] = !g._closed;
+    saveUi();
+  });
+  return f;
+}
+/** Adds a tooltip and double-click-to-reset to a controller. */
+function decorate(c, help, reset) {
+  const tip = help + (reset === undefined ? '' : `\nDouble-click the name to reset (${reset}).`);
+  c.domElement.title = tip;
+  if (reset !== undefined) {
+    c.$name.style.cursor = 'pointer';
+    c.$name.addEventListener('dblclick', () => {
+      c.setValue(reset);
+      c.updateDisplay();
+    });
+  }
+  return c;
+}
+const SHOT_DEFAULT = defaultShot();
+
+const shotGui = new GUI({ container: $('panel'), title: 'Shot' });
+const lookGui = new GUI({ container: $('panel'), title: 'Look · all shots' });
+if (!(uiState.open['look'] ?? false)) lookGui.close();
+lookGui.onOpenClose((g) => {
+  if (g !== lookGui) return;
+  uiState.open.look = !g._closed;
+  saveUi();
+});
+const refreshGui = () => {
+  [shotGui, lookGui].forEach((g) => g.controllersRecursive().forEach((c) => c.updateDisplay()));
+  pairRows.forEach((r) => r.update());
+};
+
+// ---- Start / end pairs ------------------------------------------------------
+// One row per value that has a start and an end (lens, camera x/y/z...): the
+// two numbers side by side with a lock between them. Locked, the two stay the
+// same (editing either sets both). Locks are saved with the shot (s.locks).
+const LOCK_SVG = (on) =>
+  `<svg viewBox="0 0 12 14" width="10" height="12" aria-hidden="true"><rect x="1.5" y="6" width="9" height="7" rx="1" fill="currentColor"/><path d="${
+    on ? 'M3.5 6V4a2.5 2.5 0 0 1 5 0v2' : 'M3.5 6V4a2.5 2.5 0 0 1 5 0'
+  }" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
+const lockId = (key, index) => (index === undefined ? key : `${key}${index}`);
+/** Reads and writes one end's value of a pair. */
+function pairAccess(s, end, key, index) {
+  return index === undefined
+    ? { get: () => s[end][key], set: (v) => (s[end][key] = v) }
+    : { get: () => s[end][key][index], set: (v) => (s[end][key][index] = v) };
+}
+function pairRow(parent, s, { label, key, index, min, max, step, reset, help, header }) {
+  const decimals = step >= 1 ? 0 : 2;
+  const id = lockId(key, index);
+  const ends = { from: pairAccess(s, 'from', key, index), to: pairAccess(s, 'to', key, index) };
+  const el = document.createElement('div');
+  el.className = 'pair' + (header ? ' with-header' : '');
+  el.title = help + (reset === undefined ? '' : `\nDouble-click the name to reset both (${reset}).`) +
+    '\nDrag a number sideways to scrub; arrow keys step (Shift = ×10).';
+  el.innerHTML = `
+    ${header ? '<div class="pair-head"><span></span><span>start</span><span></span><span>end</span></div>' : ''}
+    <div class="pair-row">
+      <div class="pair-name">${label}</div>
+      <input class="pair-num" data-end="from" inputmode="decimal" aria-label="${label} at start">
+      <button class="pair-lock" type="button"></button>
+      <input class="pair-num" data-end="to" inputmode="decimal" aria-label="${label} at end">
+    </div>`;
+  const inputs = [...el.querySelectorAll('.pair-num')];
+  const lockBtn = el.querySelector('.pair-lock');
+  const locked = () => !!s.locks?.[id];
+  const clamp = (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
+  const update = () => {
+    for (const inp of inputs) if (document.activeElement !== inp) inp.value = ends[inp.dataset.end].get().toFixed(decimals);
+    const on = locked();
+    lockBtn.innerHTML = LOCK_SVG(on);
+    lockBtn.classList.toggle('on', on);
+    lockBtn.title = on ? 'Locked: start and end stay the same. Click to unlock.' : 'Click to lock: the end becomes the same as the start, and they stay in sync.';
+    lockBtn.setAttribute('aria-pressed', on);
+    el.classList.toggle('locked', on);
+  };
+  const changed = () => {
     save();
     renderList();
-  });
-  f.add(s, 'name');
-  f.add(s, 'duration', 0.5, 30, 0.5).name('duration (s)');
-  f.add(s, 'ease', ['linear', 'inOut', 'out', 'in']).name('camera ease');
-  f.add(s.from, 'fov', 8, 90, 1).name('lens fov at start');
-  f.add(s.to, 'fov', 8, 90, 1).name('lens fov at end');
-  const light = f.addFolder('Light');
-  light.add(s, 'key', 0, 3).name('key (front)');
-  light.add(s, 'rim', 0, 3).name('rim (red back)');
-  light.add(s, 'glow', 0, 3).name('red glow');
-  light.add(s, 'sweep', 0, 3).name('sweep light');
-  light.add(s, 'sweepFrom', -4, 4).name('sweep from x');
-  light.add(s, 'sweepTo', -4, 4).name('sweep to x');
-  light.add(s, 'flashes').name('flashes at (s)');
-  const room = f.addFolder('Clips');
-  room.add(s, 'clips', 0, 2).name('walls brightness');
-  room.add(s, 'reflections', 0, 3).name('reflected clips');
-  room.add(s, 'cutEvery', 0, 10, 0.25).name('cut every (s, 0 = never)');
-  room.add(s, 'clipStart', 0, 600, 0.5).name('clip time offset (s)');
-  const lens = f.addFolder('Lens & finish');
-  lens.add(s, 'aperture', 0, 10).name('depth of field');
-  lens.add(s, 'focus', ['look', 'date', 'rack']).name('focus on');
-  lens.add(s, 'rackStart', 0, 30, 0.1).name('rack from (s)');
-  lens.add(s, 'rackEnd', 0, 30, 0.1).name('rack to (s)');
-  lens.add(s, 'bloom', 0, 3);
-  lens.add(s, 'dust', 0, 3);
-  lens.add(s, 'fadeIn', 0, 10, 0.1).name('fade in (s)');
-  lens.add(s, 'fadeOut', 0, 10, 0.1).name('fade out (s)');
-  const date = f.addFolder('Date');
-  date.add(s, 'reveal', ['off', 'on', 'type']).name('date');
-  date.add(s, 'revealStart', 0, 30, 0.1).name('type from (s)');
-  const nums = f.addFolder('Camera numbers').close();
-  for (const end of ['from', 'to']) {
-    for (const k of ['pos', 'look'])
-      ['x', 'y', 'z'].forEach((axis, i) => nums.add(s[end][k], i, -10, 10, 0.01).name(`${end} ${k} ${axis}`));
+    updateCamBadge();
+  };
+  const setValue = (end, v) => {
+    if (!Number.isFinite(v)) return update();
+    v = +clamp(v).toFixed(4);
+    ends[end].set(v);
+    if (locked()) ends[end === 'from' ? 'to' : 'from'].set(v);
+    update();
+    changed();
+  };
+  lockBtn.onclick = () => {
+    s.locks = { ...s.locks, [id]: !locked() };
+    if (locked()) ends.to.set(ends.from.get());
+    update();
+    changed();
+  };
+  for (const inp of inputs) {
+    const end = inp.dataset.end;
+    inp.addEventListener('change', () => setValue(end, parseFloat(inp.value)));
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') inp.blur();
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      setValue(end, ends[end].get() + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
+      inp.value = ends[end].get().toFixed(decimals);
+    });
+    // Drag sideways to scrub, like the sliders; a plain click edits the text.
+    inp.addEventListener('pointerdown', (e) => {
+      if (document.activeElement === inp) return;
+      e.preventDefault();
+      const x0 = e.clientX;
+      const v0 = ends[end].get();
+      const perPx = Math.max(step, (max - min) / 800); // Shift = finer
+      let dragged = false;
+      const move = (ev) => {
+        const dx = ev.clientX - x0;
+        if (!dragged && Math.abs(dx) < 3) return;
+        dragged = true;
+        document.body.classList.add('scrubbing');
+        setValue(end, v0 + dx * perPx * (ev.shiftKey ? 0.1 : 1));
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        document.body.classList.remove('scrubbing');
+        if (!dragged) {
+          inp.focus();
+          inp.select();
+        }
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
   }
+  if (reset !== undefined)
+    el.querySelector('.pair-name').addEventListener('dblclick', () => {
+      ends.from.set(reset);
+      ends.to.set(reset);
+      update();
+      changed();
+    });
+  parent.$children.append(el);
+  update();
+  const row = {
+    el,
+    update,
+    /** Whether this row's value differs between two snapshots of one end. */
+    differs: (a, b) => (index === undefined ? a[key] !== b[key] : a[key][index] !== b[key][index]),
+    flash: (end) => {
+      const inp = inputs.find((i) => i.dataset.end === end);
+      inp.classList.remove('flash');
+      void inp.offsetWidth;
+      inp.classList.add('flash');
+    },
+  };
+  pairRows.push(row);
+  return row;
 }
 
-const look = gui.addFolder('Look (all shots)').close();
-look
-  .add({ quality }, 'quality', [0.5, 0.75, 1])
-  .name('preview quality')
-  .onChange((q) => {
-    quality = q;
-    fitPreview();
-  });
-look.add(freeCam, 'fov', 8, 90, 1).name('free camera fov');
-look.add(settings, 'exposure', 0.2, 3);
-const tg = look.addFolder('Trophy');
-tg.add(settings, 'wreathMm', 0.5, 40, 0.5)
-  .name(`wreath (mm, ${TROPHY_CM} cm tall)`)
-  .onFinishChange(() => teaser.rebuildTrophy());
-tg.add(settings, 'baseMm', 5, 120, 1)
-  .name('base depth (mm)')
-  .onFinishChange(() => teaser.rebuildTrophy());
-tg.addColor(settings, 'trophyColor').name('colour');
-tg.add(settings, 'metalness', 0, 1);
-tg.add(settings, 'roughness', 0, 1);
-tg.add(settings, 'envIntensity', 0, 5).name('reflection strength');
-tg.add(settings, 'softboxes', 0, 3).name('softbox highlights');
-const cg = look.addFolder('Room');
-cg.add(settings, 'layout', ['walls', 'ring']).name('clip layout');
-cg.add(settings, 'showScreens').name('show clips');
-cg.add(settings, 'clips', 0, 3).name('walls ×');
-cg.add(settings, 'reflections', 0, 3).name('reflections ×');
-cg.add(settings, 'aperture', 0, 4).name('depth of field ×');
-const pg = look.addFolder('Finish');
-pg.add(settings, 'bloom', 0, 3).name('bloom ×');
-pg.add(settings, 'grain', 0, 0.3);
-pg.add(settings, 'vignette', 0, 1.5);
-pg.add(settings, 'floorMirror', 0, 1).name('floor mirror');
-pg.add(settings, 'dust', 0, 3).name('dust ×');
-look.onChange(save);
-if (bare) gui.hide();
+let shotControls = [];
+let pairRows = [];
+function buildShotGui() {
+  for (const c of shotControls) c.destroy();
+  for (const r of pairRows) r.el.remove();
+  pairRows = [];
+  for (const f of [...shotGui.folders]) f.destroy();
+  shotControls = [];
+  const s = shot();
+  shotGui.title(`${String(current + 1).padStart(2, '0')} · ${s.name}`);
+  const add = (parent, obj, prop, args, label, help, reset = SHOT_DEFAULT[prop]) => {
+    const c = decorate(parent.add(obj, prop, ...args).name(label), help, reset);
+    if (parent === shotGui) shotControls.push(c);
+    return c;
+  };
+  add(shotGui, s, 'name', [], 'name', 'The shot\'s name (also in the exported file name).', undefined).onChange(() =>
+    shotGui.title(`${String(current + 1).padStart(2, '0')} · ${s.name}`),
+  );
+  add(shotGui, s, 'duration', [0.5, 30, 0.5], 'duration (s)', 'How long the shot is.');
+  add(shotGui, s, 'ease', [['linear', 'inOut', 'out', 'in']], 'camera ease', 'How the camera moves from start to end: linear = constant speed, inOut = smooth start and stop, out = fast then slowing, in = slow then speeding up.');
+  pairRow(shotGui, s, { label: 'lens (°)', key: 'fov', min: 8, max: 90, step: 1, reset: 32, header: true,
+    help: 'Field of view at the start and end: 18 = long lens, 32 = normal, 45 = wide. Different = a zoom.' });
+
+  const light = folder(shotGui, 'Light');
+  add(light, s, 'key', [0, 3, 0.05], 'key light', 'The white front light. 0 = silhouette, 1 = normal.');
+  add(light, s, 'rim', [0, 3, 0.05], 'red rim', 'The red backlights that outline the trophy.');
+  add(light, s, 'glow', [0, 3, 0.05], 'red glow', 'The soft red glow behind the trophy.');
+  const sweep = add(light, s, 'sweep', [0, 3, 0.05], 'sweep light', 'A spotlight that moves across during the shot. 0 = off.');
+  const sweepFrom = add(light, s, 'sweepFrom', [-4, 4, 0.1], 'sweep from x', 'Where the sweep light starts (left is negative).');
+  const sweepTo = add(light, s, 'sweepTo', [-4, 4, 0.1], 'sweep to x', 'Where the sweep light ends.');
+  add(light, s, 'flashes', [], 'flashes at (s)', 'Light hits, in seconds from the start of the shot: "0.5, 1.25". Empty = none.');
+
+  const room = folder(shotGui, 'Clips');
+  add(room, s, 'clips', [0, 2, 0.05], 'walls', 'Brightness of the video walls behind the trophy. 0 = dark, 0.5 = normal, 1 = bright.');
+  add(room, s, 'reflections', [0, 3, 0.05], 'in the chrome', 'Brightness of the clips seen reflected in the trophy (from screens the camera never sees).');
+  add(room, s, 'cutEvery', [0, 10, 0.25], 'cut every (s)', 'Seconds between clip changes on the walls. 0 = never cut.');
+  add(room, s, 'clipStart', [0, 600, 0.5], 'clip offset (s)', 'Where in the clips this shot starts, so shots can show different moments.');
+
+  const lens = folder(shotGui, 'Focus & finish');
+  add(lens, s, 'aperture', [0, 10, 0.1], 'depth of field', 'How blurred things away from the focus get. 0 = all sharp, 3 = normal, 6+ = very soft.');
+  const focus = add(lens, s, 'focus', [['look', 'date', 'rack']], 'focus on', 'look = what the camera looks at; date = the date text; rack = pull focus from the subject to the date.');
+  const rackStart = add(lens, s, 'rackStart', [0, 30, 0.1], 'rack from (s)', 'When the focus pull starts.');
+  const rackEnd = add(lens, s, 'rackEnd', [0, 30, 0.1], 'rack to (s)', 'When the focus pull ends.');
+  add(lens, s, 'bloom', [0, 3, 0.05], 'bloom', 'Glow around bright highlights. 0.9 = normal.');
+  add(lens, s, 'dust', [0, 3, 0.05], 'dust', 'Dust floating in the light. 1 = normal.');
+  add(lens, s, 'fadeIn', [0, 10, 0.1], 'fade in (s)', 'Fade from black at the start. 0 = none.');
+  add(lens, s, 'fadeOut', [0, 10, 0.1], 'fade out (s)', 'Fade to black at the end. 0 = none.');
+
+  const date = folder(shotGui, 'Date');
+  const reveal = add(date, s, 'reveal', [['off', 'on', 'type']], 'date', 'off, on (shown the whole shot) or type (types out over 3 s).');
+  const revealStart = add(date, s, 'revealStart', [0, 30, 0.1], 'type from (s)', 'When the date starts typing out.');
+
+  const nums = folder(shotGui, 'Camera position', false);
+  const AXES = ['x', 'y', 'z'];
+  for (const k of ['pos', 'look'])
+    AXES.forEach((axis, i) =>
+      pairRow(nums, s, {
+        label: `${k === 'pos' ? 'camera' : 'target'} ${axis}`,
+        key: k,
+        index: i,
+        min: -10,
+        max: 10,
+        step: 0.01,
+        header: k === 'pos' && i === 0,
+        help: `${k === 'pos' ? 'Where the camera is' : 'The point the camera looks at'} (${axis}${axis === 'y' ? ', up' : axis === 'z' ? ', towards the front' : ''}), at the start and end. Easier: use the free camera and Set start / Set end.`,
+      }),
+    );
+
+  // Show only the controls that do something with the current settings.
+  const sync = () => {
+    sweepFrom.show(s.sweep > 0);
+    sweepTo.show(s.sweep > 0);
+    rackStart.show(s.focus === 'rack');
+    rackEnd.show(s.focus === 'rack');
+    revealStart.show(s.reveal === 'type');
+  };
+  for (const c of [sweep, focus, reveal]) c.onChange(sync);
+  sync();
+}
+shotGui.onChange(() => {
+  save();
+  renderList();
+});
+
+const lookAdd = (parent, prop, args, label, help) =>
+  decorate(parent.add(settings, prop, ...args).name(label), help, SETTINGS_DEFAULT[prop]);
+decorate(
+  lookGui
+    .add({ quality }, 'quality', [0.5, 0.75, 1])
+    .name('preview quality')
+    .onChange((q) => {
+      quality = q;
+      fitPreview();
+    }),
+  'Resolution of the preview only (exports are always full quality). Lower = smoother playback.',
+);
+decorate(lookGui.add(freeCam, 'fov', 8, 90, 1).name('free camera lens (°)').onChange(() => updateCamBadge()), 'Field of view of the free camera; Set start / Set end copy it into the shot.', 32);
+lookAdd(lookGui, 'exposure', [0.2, 3, 0.05], 'exposure', 'Overall brightness of every shot.');
+const tg = folder(lookGui, 'Trophy', false);
+lookAdd(tg, 'wreathMm', [0.5, 40, 0.5], 'wreath (mm)', `Thickness of the wreath and controller, taking the trophy as ${TROPHY_CM} cm tall.`).onFinishChange(() => teaser.rebuildTrophy());
+lookAdd(tg, 'baseMm', [5, 120, 1], 'base depth (mm)', 'Depth of the base.').onFinishChange(() => teaser.rebuildTrophy());
+decorate(tg.addColor(settings, 'trophyColor').name('colour'), 'The trophy\'s colour.', SETTINGS_DEFAULT.trophyColor);
+lookAdd(tg, 'metalness', [0, 1, 0.01], 'metalness', '1 = chrome, lower = painted.');
+lookAdd(tg, 'roughness', [0, 1, 0.01], 'roughness', '0 = mirror, higher = brushed / satin.');
+lookAdd(tg, 'envIntensity', [0, 5, 0.05], 'reflections', 'How strongly the trophy reflects the room and clips.');
+lookAdd(tg, 'softboxes', [0, 3, 0.05], 'softbox highlights', 'The long highlights from the (unseen) softboxes.');
+const cg = folder(lookGui, 'Room', false);
+lookAdd(cg, 'layout', [['walls', 'ring']], 'clip layout', 'walls = four curved video walls; ring = separate screens.');
+lookAdd(cg, 'showScreens', [], 'show clips', 'Turn all clips off, e.g. to judge the lighting.');
+lookAdd(cg, 'clips', [0, 3, 0.05], 'walls ×', 'Multiplies every shot\'s wall brightness.');
+lookAdd(cg, 'reflections', [0, 3, 0.05], 'in the chrome ×', 'Multiplies every shot\'s reflected clips.');
+lookAdd(cg, 'aperture', [0, 4, 0.05], 'depth of field ×', 'Multiplies every shot\'s depth of field.');
+const pg = folder(lookGui, 'Finish', false);
+lookAdd(pg, 'bloom', [0, 3, 0.05], 'bloom ×', 'Multiplies every shot\'s bloom.');
+lookAdd(pg, 'vignette', [0, 1.5, 0.05], 'vignette', 'Darkening towards the corners.');
+lookAdd(pg, 'floorMirror', [0, 1, 0.01], 'floor mirror', 'How much the floor reflects.');
+lookAdd(pg, 'dust', [0, 3, 0.05], 'dust ×', 'Multiplies every shot\'s dust.');
+lookGui.onChange(save);
 
 renderList();
 buildShotGui();
@@ -446,20 +839,48 @@ const fileBase = (i) =>
  * fully rendered (videos seeked and decoded) before it's encoded, however
  * long that takes. The free camera is ignored: export renders the shot's move.
  */
+
+// Encoding presets. "high" / "max" use constant quality (a fixed quantizer,
+// like ffmpeg's -qp / CRF: lower is better, 0–51 for H.264), so the file is as
+// big as the picture needs. Encoders without quantizer support (some browsers) fall
+// back to the bitrate, given in bits per pixel per frame.
+const ENCODING = {
+  high: { quantizer: 12, bpp: 1.5, label: 'constant quality' },
+  max: { quantizer: 6, bpp: 2.5, label: 'constant quality, max' },
+  small: { bpp: 0.6, label: 'bitrate' },
+};
+const MAX_BITRATE = 480e6;
+
 async function exportShots(indices) {
   const [w, h] = $('res').value.split('x').map(Number);
   const fps = Number($('fps').value);
+  const enc = ENCODING[$('enc').value];
   const codec = await getFirstEncodableVideoCodec(['avc', 'vp9'], { width: w, height: h });
   if (!codec) {
     status('This browser cannot encode video (use Chrome or Edge).');
     return;
   }
+  // Supersampling: render k times bigger and scale down (k = 2, or less if
+  // the GPU can't render that big). Then MSAA isn't needed.
+  const k = $('aa').value === 'ssaa' ? Math.max(1, Math.min(2, teaser.maxSize / w, teaser.maxSize / h)) : 1;
+  const rw = Math.round(w * k);
+  const rh = Math.round(h * k);
+  let frameCanvas = canvas;
+  if (k > 1) {
+    frameCanvas = document.createElement('canvas');
+    frameCanvas.width = w;
+    frameCanvas.height = h;
+  }
+  const ctx = k > 1 ? frameCanvas.getContext('2d', { alpha: false }) : null;
+  if (ctx) ctx.imageSmoothingQuality = 'high';
+
   const wasFree = controls.enabled;
   if (wasFree) setFree(false);
   exporting = true;
   setPlaying(false);
   document.body.classList.add('exporting');
-  teaser.setSize(w, h, 1);
+  teaser.setSize(rw, rh, 1, { msaa: k === 1 });
+  const results = [];
   try {
     for (const [n, i] of indices.entries()) {
       const s = shots[i];
@@ -467,8 +888,14 @@ async function exportShots(indices) {
         format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
         target: new BufferTarget(),
       });
-      // A high bitrate: this is an intermediate for the edit, not a delivery file.
-      const source = new CanvasSource(canvas, { codec, bitrate: Math.round(w * h * fps * 0.6) });
+      const bitrate = Math.min(MAX_BITRATE, Math.round(w * h * fps * enc.bpp));
+      const quality = new Quality(enc.quantizer !== undefined ? { quantizer: enc.quantizer, bitrate } : { bitrate });
+      let mode = '';
+      const source = new CanvasSource(frameCanvas, {
+        codec,
+        quality,
+        onEncoderConfig: (c) => (mode = c.bitrateMode === 'quantizer' ? enc.label : `${Math.round(bitrate / 1e6)} Mbit/s target`),
+      });
       output.addVideoTrack(source, { frameRate: fps });
       await output.start();
       const frames = Math.round(s.duration * fps);
@@ -477,23 +904,27 @@ async function exportShots(indices) {
         const ft = f / fps;
         await teaser.update(ft, sampleShot(s, ft), true);
         teaser.render();
+        if (ctx) ctx.drawImage(canvas, 0, 0, w, h);
         await source.add(ft, 1 / fps);
         if (f % 5 === 0) {
           const el = (performance.now() - started) / 1000;
           const left = Math.round((el / (f + 1)) * (frames - f));
           status(
-            `Exporting shot ${n + 1}/${indices.length} (${s.name}) at ${w}×${h}: frame ${f + 1}/${frames} · ~${left}s left`,
+            `Exporting shot ${n + 1}/${indices.length} (${s.name}) at ${w}×${h}${k > 1 ? ` (rendered ${rw}×${rh})` : ''}: frame ${f + 1}/${frames} · ~${left}s left`,
           );
           await new Promise((r) => setTimeout(r)); // let the page breathe
         }
       }
       await output.finalize();
-      download(
-        new Blob([output.target.buffer], { type: 'video/mp4' }),
-        `${fileBase(i)}_${w}x${h}_${fps}fps.mp4`,
-      );
+      const buffer = output.target.buffer;
+      results.push({ bytes: buffer.byteLength, seconds: s.duration, mode });
+      download(new Blob([buffer], { type: 'video/mp4' }), `${fileBase(i)}_${w}x${h}_${fps}fps.mp4`);
     }
-    status(`Done: ${indices.length} shot${indices.length > 1 ? 's' : ''} (${codec}).`);
+    const bytes = results.reduce((a, r) => a + r.bytes, 0);
+    const secs = results.reduce((a, r) => a + r.seconds, 0);
+    status(
+      `Done: ${indices.length} shot${indices.length > 1 ? 's' : ''} · ${codec === 'avc' ? 'H.264' : codec.toUpperCase()}, ${results[0].mode} · ${Math.round((bytes * 8) / secs / 1e6)} Mbit/s · ${(bytes / 1e6).toFixed(0)} MB.`,
+    );
   } catch (err) {
     status(`Export failed: ${err.message}`);
     console.error(err);

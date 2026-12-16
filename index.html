@@ -31,8 +31,18 @@
       }
       body {
         display: grid;
-        grid-template-columns: 260px 1fr;
+        grid-template-columns: 260px 1fr 280px;
         grid-template-rows: 1fr auto;
+      }
+      /* The shot's controls: a column of their own, so they never cover the
+         preview or the transport bar. */
+      #panel {
+        grid-column: 3;
+        grid-row: 1 / 3;
+        min-height: 0;
+        overflow-y: auto;
+        background: var(--bg);
+        border-left: 1px solid var(--border);
       }
       #side {
         grid-row: 1 / 3;
@@ -93,12 +103,44 @@
       #ai {
         border-top: 1px solid var(--border);
       }
+      .ai-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-right: 12px;
+      }
+      .ai-head h1 {
+        white-space: nowrap;
+        flex: none;
+      }
+      #ai-engine {
+        color: var(--muted);
+        font-size: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #ai-note {
+        margin: 0 12px 8px;
+        padding: 6px 8px;
+        font-size: 10.5px;
+        line-height: 1.5;
+        color: var(--text);
+        border-left: 2px solid var(--muted);
+        background: var(--surface);
+      }
+      #ai-note.blocked {
+        border-left-color: var(--accent);
+      }
       #ai textarea {
         display: block;
         width: calc(100% - 24px);
         margin: 0 12px;
         resize: vertical;
+        min-height: 72px;
         font: inherit;
+        line-height: 1.5;
         color: var(--text);
         background: var(--surface);
         border: 1px solid #3a3836;
@@ -111,15 +153,152 @@
       #ai .tools {
         border-top: 0;
       }
-      #ai-status {
-        color: var(--muted);
-        padding: 0 12px 12px;
+      /* The status panel: one state at a time. */
+      #ai-state {
+        margin: 0 12px 12px;
+        padding: 8px;
+        background: var(--surface);
+        border-left: 2px solid var(--muted);
         font-size: 11px;
         line-height: 1.5;
+      }
+      #ai-state[data-state='idle'] {
+        display: none;
+      }
+      .ai-state-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        letter-spacing: 0.06em;
+      }
+      .ai-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--muted);
+        flex: none;
+      }
+      #ai-state-time {
+        margin-left: auto;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      #ai-state-detail {
+        color: var(--muted);
+        margin-top: 4px;
         overflow-wrap: anywhere;
       }
-      #ai-status:empty {
+      #ai-state-detail:empty {
         display: none;
+      }
+      .ai-bar {
+        display: none;
+        height: 2px;
+        margin-top: 6px;
+        background: #2a2928;
+        overflow: hidden;
+      }
+      #ai-bar-fill {
+        height: 100%;
+        width: 0;
+        background: var(--accent);
+        transition: width 0.3s;
+      }
+      #ai-state.busy {
+        border-left-color: var(--accent);
+      }
+      #ai-state.busy .ai-dot {
+        background: var(--accent);
+        animation: ai-pulse 1s ease-in-out infinite;
+      }
+      #ai-state.busy .ai-bar {
+        display: block;
+      }
+      /* No known fraction: a moving segment. */
+      #ai-state.busy.indeterminate #ai-bar-fill {
+        width: 30%;
+        transition: none;
+        animation: ai-slide 1.2s ease-in-out infinite;
+      }
+      #ai-state[data-state='done'] {
+        border-left-color: var(--text);
+      }
+      #ai-state[data-state='done'] .ai-dot {
+        background: var(--text);
+      }
+      #ai-state[data-state='nochange'] {
+        border-left-color: var(--text);
+      }
+      #ai-state[data-state='error'] {
+        border-left-color: var(--accent);
+        background: rgba(232, 51, 74, 0.08);
+      }
+      #ai-state[data-state='error'] .ai-dot {
+        background: var(--accent);
+        border-radius: 0;
+      }
+      #ai-state[data-state='error'] #ai-state-label {
+        color: var(--accent);
+      }
+      #ai-state details {
+        margin-top: 6px;
+        color: var(--muted);
+      }
+      #ai-state summary {
+        cursor: pointer;
+      }
+      #ai-state pre {
+        margin: 4px 0 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: inherit;
+        font-size: 10px;
+        max-height: 120px;
+        overflow: auto;
+      }
+      .ai-state-actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .ai-state-actions:not(:has(button:not([hidden]))) {
+        display: none;
+      }
+      .ai-state-actions button {
+        padding: 3px 8px;
+      }
+      @keyframes ai-pulse {
+        50% {
+          opacity: 0.3;
+        }
+      }
+      @keyframes ai-slide {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(340%);
+        }
+      }
+      /* A shot the AI added that hasn't been opened yet. */
+      #shots li.new {
+        background: rgba(232, 51, 74, 0.08);
+      }
+      #shots li.new .n {
+        color: var(--accent);
+      }
+      #shots .tag {
+        display: none;
+        margin-right: 6px;
+        padding: 0 4px;
+        font-size: 9px;
+        letter-spacing: 0.06em;
+        color: var(--accent);
+        border: 1px solid var(--accent);
+        vertical-align: 1px;
+      }
+      #shots li.new .tag {
+        display: inline;
       }
       button:disabled {
         opacity: 0.4;
@@ -129,7 +308,97 @@
       body.free #setto {
         border-color: var(--accent);
       }
+      /* The end the free camera is at now: Set would change nothing. */
+      body.free #setfrom.is-here,
+      body.free #setto.is-here {
+        border-color: var(--border);
+        color: var(--muted);
+      }
+      body.free #setfrom.is-here::after,
+      body.free #setto.is-here::after {
+        content: ' ✓';
+      }
+      #cam-badge {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 9px;
+        background: rgba(11, 11, 12, 0.78);
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        font-size: 10px;
+        pointer-events: none;
+      }
+      #cam-badge[hidden] {
+        display: none;
+      }
+      #cam-badge .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #f2b134;
+      }
+      #cam-badge .where {
+        letter-spacing: 0.08em;
+        color: var(--text);
+      }
+      #cam-badge .hint {
+        color: var(--muted);
+      }
+      #cam-badge[data-at='from'] .dot,
+      #cam-badge[data-at='to'] .dot {
+        background: #4fbf6a;
+      }
+      #stage-flash {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        pointer-events: none;
+        opacity: 0;
+      }
+      #stage-flash .t {
+        font-size: 22px;
+        letter-spacing: 0.18em;
+        color: var(--text);
+        padding: 10px 18px;
+        background: rgba(11, 11, 12, 0.7);
+        border: 1px solid var(--accent);
+      }
+      #stage-flash .s {
+        margin-top: 8px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      #stage-flash .s:empty {
+        display: none;
+      }
+      #stage-flash.show {
+        animation: stage-flash 1.6s ease-out forwards;
+      }
+      @keyframes stage-flash {
+        0% { opacity: 0; transform: scale(0.96); }
+        10% { opacity: 1; transform: scale(1); }
+        70% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      /* A number Set start / Set end just changed. */
+      #panel .pair-num.flash {
+        animation: num-flash 1.4s ease-out;
+      }
+      @keyframes num-flash {
+        0% { background: rgba(232, 51, 74, 0.7); }
+        100% { background: #26272a; }
+      }
       #stage {
+        grid-column: 2;
+        grid-row: 1;
         position: relative;
         display: grid;
         place-items: center;
@@ -140,6 +409,9 @@
         display: block;
       }
       #bar {
+        grid-column: 2;
+        grid-row: 2;
+        min-width: 0;
         background: var(--bg);
         border-top: 1px solid var(--border);
         padding: 10px 14px;
@@ -179,13 +451,141 @@
       #status {
         color: var(--muted);
       }
-      .lil-gui.root {
-        max-height: calc(100vh - 150px);
-        overflow-y: auto;
+      /* lil-gui in the app's colours and type. */
+      #panel .lil-gui {
+        --background-color: var(--bg);
+        --text-color: var(--text);
+        --title-background-color: var(--surface);
+        --title-text-color: var(--text);
+        --widget-color: #26272a;
+        --hover-color: #303134;
+        --focus-color: #36373a;
+        --number-color: var(--text);
+        --string-color: var(--text);
+        --font-family: 'Martian Mono', monospace;
+        --font-family-mono: 'Martian Mono', monospace;
+        --font-size: 11px;
+        --input-font-size: 11px;
+        --padding: 6px;
+        --spacing: 5px;
+        --widget-height: 22px;
+        --name-width: 44%;
+        --slider-knob-width: 3px;
+        --folder-indent: 0px;
+        width: 100%;
+      }
+      #panel .lil-gui.lil-root {
+        border-bottom: 1px solid var(--border);
+      }
+      #panel .lil-gui.lil-root > .lil-title {
+        letter-spacing: 0.06em;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #panel .lil-gui .lil-gui > .lil-title {
+        color: var(--muted);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        font-size: 10px;
+        border-top: 1px solid var(--border);
+      }
+      #panel .lil-gui .lil-name {
+        color: #b8b2ab;
+      }
+      /* Sliders: a thin track with a red fill, like the scrubber. */
+      #panel .lil-gui .lil-slider {
+        background: #26272a;
+      }
+      #panel .lil-gui .lil-fill {
+        border-right-color: var(--accent);
+        background: rgba(232, 51, 74, 0.35);
+      }
+      #panel .lil-gui .lil-slider:hover .lil-fill,
+      #panel .lil-gui .lil-slider.lil-active .lil-fill {
+        background: rgba(232, 51, 74, 0.55);
+      }
+      #panel .lil-gui input:focus,
+      #panel .lil-gui select:focus {
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      /* Start / end pairs: name | start | lock | end. */
+      #panel .pair {
+        padding: 0 var(--padding, 6px);
+        margin: 3px 0;
+        font-size: 11px;
+      }
+      #panel .pair-head,
+      #panel .pair-row {
+        display: grid;
+        grid-template-columns: 44% 1fr 20px 1fr;
+        gap: 4px;
+        align-items: center;
+      }
+      #panel .pair-head {
+        color: var(--muted);
+        font-size: 9px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        text-align: center;
+        margin-bottom: 2px;
+      }
+      #panel .pair-name {
+        color: #b8b2ab;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+      }
+      #panel .pair-num {
+        min-width: 0;
+        height: 22px;
+        box-sizing: border-box;
+        border: 0;
+        border-radius: 2px;
+        background: #26272a;
+        color: var(--text);
+        font: inherit;
+        text-align: center;
+        cursor: ew-resize;
+      }
+      #panel .pair-num:hover {
+        background: #303134;
+      }
+      #panel .pair-num:focus {
+        cursor: text;
+        outline: none;
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      #panel .pair-lock {
+        height: 22px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #5c5a57;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+      }
+      #panel .pair-lock:hover {
+        color: var(--text);
+      }
+      #panel .pair-lock.on {
+        color: var(--accent);
+      }
+      /* Locked: a red bracket ties the two numbers together. */
+      #panel .pair.locked .pair-num {
+        box-shadow: inset 0 -1px 0 var(--accent);
+      }
+      body.scrubbing,
+      body.scrubbing * {
+        cursor: ew-resize !important;
+        user-select: none;
       }
       body.bare #bar,
       body.bare #side,
-      body.bare .lil-gui {
+      body.bare #panel {
         display: none;
       }
       body.bare {
@@ -220,21 +620,48 @@
         <input id="file" type="file" accept=".json,application/json" hidden />
       </div>
       <div id="ai">
-        <h1>AI SHOT</h1>
+        <div class="ai-head">
+          <h1>AI DIRECTOR</h1>
+          <span id="ai-engine"></span>
+        </div>
+        <p id="ai-note" hidden></p>
         <textarea
           id="ai-text"
-          rows="4"
-          placeholder="e.g. Low angle, slow push up to the controller, red rim only, walls dark, flashes on 1 and 2.5 s"
+          rows="7"
+          placeholder="Describe a shot, e.g. Low angle, slow push up to the controller, red rim only, walls dark, flashes at 1 and 2.5 s, 4 seconds long"
         ></textarea>
         <div class="tools">
-          <button id="ai-new" title="Add a new shot from the description (after the selected one)">New shot</button>
+          <button id="ai-new" title="Add a new shot from the description, at the bottom of the list (Cmd/Ctrl+Enter)">
+            New shot
+          </button>
           <button id="ai-edit" title="Change the selected shot as described">Change this shot</button>
-          <button id="ai-undo" hidden>Undo</button>
         </div>
-        <div id="ai-status"></div>
+        <div id="ai-state" data-state="idle" aria-live="polite">
+          <div class="ai-state-head">
+            <span class="ai-dot"></span>
+            <span id="ai-state-label"></span>
+            <span id="ai-state-time"></span>
+          </div>
+          <div class="ai-bar"><div id="ai-bar-fill"></div></div>
+          <div id="ai-state-detail"></div>
+          <details id="ai-state-more" hidden>
+            <summary>Details</summary>
+            <pre id="ai-state-raw"></pre>
+          </details>
+          <div class="ai-state-actions">
+            <button id="ai-open" hidden>Open it</button>
+            <button id="ai-retry" hidden>Try again</button>
+            <button id="ai-undo" hidden>Undo</button>
+          </div>
+        </div>
       </div>
     </div>
-    <div id="stage"><canvas id="c"></canvas></div>
+    <div id="stage">
+      <canvas id="c"></canvas>
+      <!-- Free camera: where the view is relative to the shot's start / end. -->
+      <div id="cam-badge" hidden><span class="dot"></span><span class="where"></span><span class="hint"></span></div>
+      <div id="stage-flash"><div class="t"></div><div class="s"></div></div>
+    </div>
     <div id="bar">
       <div class="row">
         <button id="play">Play</button>
@@ -262,6 +689,15 @@
           <option>50</option>
           <option>60</option>
         </select>
+        <select id="enc" title="Encoding. High and Max encode at constant quality: the file gets as big as the picture needs.">
+          <option value="high" selected>Quality: high</option>
+          <option value="max">Quality: max (huge files)</option>
+          <option value="small">Quality: small (~40 Mbit/s)</option>
+        </select>
+        <select id="aa" title="Anti-aliasing. Supersampling renders each frame at twice the size and scales it down: smoothest edges, slower export.">
+          <option value="ssaa" selected>AA: 2× supersample</option>
+          <option value="msaa">AA: MSAA (faster)</option>
+        </select>
         <button id="export">Export shot</button>
         <button id="exportall">Export all</button>
       </div>
@@ -269,6 +705,7 @@
         <span id="status">Space: play/pause · ←/→: 1 s · Shift+←/→: 1 frame · ↑/↓: previous/next shot</span>
       </div>
     </div>
+    <div id="panel"></div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

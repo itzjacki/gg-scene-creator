@@ -26,40 +26,95 @@ Use Chrome or Edge: export needs WebCodecs.
      pan, scroll to dolly; the lens is "free camera fov" in Look).
   2. **Set start**. Move to the end framing. **Set end**.
   3. Untick Free camera and press **Play** to see the move.
+
+     With the free camera on, a badge on the preview says where you are:
+     **AT START**, **AT END**, or **MOVED** (a view not saved yet). The Set
+     button for the end you're at is greyed with a ✓. Setting an end
+     flashes "START SET" / "END SET" on the preview and the changed numbers
+     in the panel.
      **View start / View end** jump the free camera back to either end.
 - **Shot panel** (right): everything else about the shot: duration, lens,
   lights (key, red rim, glow, a sweeping spotlight), how bright the video
   walls and the reflected clips are, how often the clips cut, depth of field,
   focus (on the trophy, on the date, or a rack between them), fades, light
   flashes at given times, and the date (off, on, or typing out).
-- **Look (all shots)**: trophy thickness, colour and finish, the clip layout,
-  bloom, grain, floor mirror.
-- **Export shot / Export all**: MP4 per shot at 1080p/1440p/4K and
-  24–60 fps, high bitrate (an edit intermediate). Each frame is fully
-  rendered before it's encoded, so it's exact however slow the machine is.
-  **Save still** saves the current frame as a PNG.
+  Hover a control for what it does and its normal value; double-click its
+  name to reset it. Controls that do nothing right now are hidden (sweep
+  from/to while the sweep light is off, rack times unless focus is rack,
+  type time unless the date types out). Folders stay open or closed as you
+  left them, across shots and reloads.
+  Values with a start and an end (the lens, and camera / target x, y, z
+  under Camera position) sit side by side on one row. The padlock between
+  them locks the pair: the end takes the start's value and the two stay in
+  sync. **Set start / Set end** take the whole view, so they turn the
+  shot's locks off (and say which). Drag a number sideways to scrub
+  (Shift = finer), or click it to type; arrow keys step (Shift = ×10).
+- **Look · all shots** (below the shot panel, closed at first): trophy
+  thickness, colour and finish, the clip layout, bloom, floor mirror.
+- **Export shot / Export all**: MP4 (H.264) per shot at 1080p/1440p/4K
+  and 24–60 fps. Each frame is fully rendered before it's encoded, so it's
+  exact however slow the machine is. **Save still** saves the current frame
+  as a PNG. Next to the export buttons:
+  - **Quality**: *high* (default) and *max* encode at constant quality: the
+    encoder spends whatever the picture needs. *small* is the old fixed
+    ~40 Mbit/s at 1080p.
+  - **AA**: *2× supersample* (default) renders every frame at twice the
+    size and scales it down: smooth edges and highlights on the thin chrome.
+    *MSAA* only smooths geometry edges, and is faster.
+  There's deliberately no film grain: it's fresh noise in every pixel of
+  every frame, which no encoder can compress (it made files several times
+  bigger, or blotchy at a fixed bitrate). Add grain in your editor.
+  The status line shows the bitrate and size of each export.
 
-## AI shot
+## AI Director
 
-The **AI SHOT** box (left, under the shot list) fills in a shot from a
+The **AI DIRECTOR** box (left, under the shot list) fills in a shot from a
 description: "low angle, slow push up to the controller, red rim only,
-walls dark, flashes on 1 and 2.5 s". **New shot** adds one after the
-selected shot; **Change this shot** edits the selected one ("darker, and
-add a fade out"), keeping the camera unless you ask about it. **Undo**
-reverts the last AI change. Cmd/Ctrl+Enter = New shot.
+walls dark, flashes on 1 and 2.5 s". **New shot** adds one at the bottom
+of the list, marked NEW until you open it (**Open it**, or click it);
+**Change this shot** edits the selected one ("darker, and add a fade
+out"), keeping the camera unless you ask about it. **Undo** reverts the AI's
+last change to that one shot, leaving your other edits alone. The panel
+under the buttons shows what's happening (downloading, loading, thinking)
+with a timer and **Stop**; when something fails it says why, with
+**Try again** and the technical details folded away. Cmd/Ctrl+Enter = New
+shot.
 
 It runs on your machine, nothing is sent anywhere:
 
 - **Chrome 148+**: Chrome's built-in model (Gemini Nano). Chrome downloads
   it the first time (needs ~22 GB free disk, a GPU with >4 GB or 16 GB RAM).
-- **Firefox and others**: a small open model (Qwen2.5 1.5B via WebLLM),
-  about 1 GB downloaded on first use and cached. Needs WebGPU (check
-  `about:support`). Weaker than Chrome's.
+- **Firefox and others**: a small open model (Gemma 3 1B Instruct via
+  transformers.js, in a worker so the preview keeps running). Needs WebGPU
+  (Firefox: `about:support` → WebGPU). The first use downloads about
+  860 MB, then it's cached; after that a shot takes a few seconds. Weaker
+  than Chrome's model and it can't be forced into the exact format, so now
+  and then a request fails: run it again.
 
-The model picks the camera in words (subject, angle, height, distance,
-move) and `solveCamera` in `src/ai-shot.js` turns them into positions, so
-the result is a starting point to refine with Set start / Set end. Write in
-English; the built-in models handle it best.
+**What you state is taken literally.** `src/ai-parse.js` reads plain facts
+from the request in code and they override the model: durations ("4
+seconds long", "a 6 s shot", "10 s"), flash times ("flashes at 1 and 2.5"),
+fades ("fade out the last 2 seconds"), cuts ("cut every 0.5 s"), the date
+("the date types out at 2.5 s"), focus racks ("racks from 3 to 5 s"), camera
+words (low/high angle, from behind / the left, close-up / wide, push in,
+pull out, orbit, crane, slide, tilt, slow/fast), lights ("key light off",
+"rim only", "no sweep", "walls dark") and mood ("dark", "menacing",
+"energetic"). Fades, flashes, the date and focus racks change only when
+the request mentions them. Everything else is the model's guess.
+
+**Changing a shot** asks the model for only what changes, and takes only
+the changes your request is about ("darker" can't move the camera).
+Relative words are measured against the shot: "darker", "brighter",
+"brighter walls", "faster/slower cuts", "slower/faster", "more blur" /
+"sharper", "more/less glow, rim, dust…", "tighter" / "wider". The panel
+lists what changed; if nothing did, it says so and leaves the shot alone.
+The shot keeps its name unless you ask to rename it. The model's
+raw answer is in the browser console (debug level) if a shot comes out odd.
+Tests: `node scripts/test-ai-parse.mjs`.
+
+The camera is picked in words and `solveCamera` in `src/ai-shot.js` turns
+them into positions, so the result is a starting point to refine with Set
+start / Set end. Write in English; the models handle it best.
 
 Keys: Space play/pause, ←/→ 1 s, Shift+←/→ one frame, ↑/↓ previous/next shot.
 
@@ -68,6 +123,19 @@ Keys: Space play/pause, ←/→ 1 s, Shift+←/→ one frame, ↑/↓ previous/n
 The site's `trophy.svg` (copied to `assets/`), extruded. Thickness is set in
 millimetres taking the trophy as 30 cm tall (`TROPHY_CM` in `src/scene.js`):
 the wreath is 2.5 mm, the base 55 mm. Change both under Look → Trophy.
+
+This copy has been cleaned up to be mirror-symmetric about x = 468 (the
+wreath, controller outline, slots, plinth and plaque), apart from the
+controller's own layout of sticks, d-pad and buttons, whose pairs now sit at
+mirrored positions. Copy it back to the website to match.
+
+The edges are rounded (10 steps) and smooth-shaded, so the chrome highlight
+along them is one clean line; corners sharper than 40° stay crisp, and the
+flat faces stay flat (`smoothEdges` in `src/scene.js`).
+
+The plaque on the base follows a photo of the real trophy: a plate about
+57% as wide as the base's front, engraved "Gamernes Gamer" in EB Garamond
+(`PLAQUE_FONT` and `plaqueText` in `src/scene.js`). The SVG's own plaque is bigger, so the code replaces it.
 
 ## The clips
 
@@ -116,13 +184,14 @@ real date and line.
 - `src/shots.js`: the presets and how a shot turns into a frame (pure, so
   preview and export match).
 - `src/scene.js`: trophy, lights, walls, floor, post (depth of field, bloom,
-  grain, vignette).
+  vignette).
 - `src/clips.js`: placeholder clips and the video clip.
 - `src/config.js`: the clip list and the date text.
 - `src/main.js`: the tool's UI and the MP4 export.
-- `src/ai-shot.js`: the AI shot box (schema, prompt, both engines, camera
-  words → positions).
+- `src/ai-shot.js`: the AI Director box (schema, prompt, both engines, camera
+  words → positions); `src/ai-parse.js` reads stated values from the
+  request; `src/ai-worker.js` runs the transformers.js model.
 - `scripts/render-frames.mjs`: headless PNG renders of a preset (needs
   Playwright); the Export button is the normal way.
 
-Fonts: Martian Mono (OFL, licence in `public/fonts`).
+Fonts: Martian Mono and EB Garamond (both OFL, licences in `public/fonts`).

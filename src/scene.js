@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -14,6 +15,7 @@ import { PlaceholderClip, VideoClip } from './clips.js';
 // Site tokens.
 const BG = 0x0b0b0c; // a step darker than --color-bg (#17181a): this is a void, not a page
 const ACCENT = 0xe8334a;
+const WHITE = new THREE.Color(0xffffff);
 const TEXT = '#e6e1db';
 
 /** Layer only the reflection camera sees: screens that exist just to be reflected. */
@@ -32,7 +34,6 @@ export const settings = {
   reflections: 1,
   aperture: 1,
   bloom: 1,
-  grain: 0.06,
   vignette: 1,
   floorMirror: 0.35,
   softboxes: 1,
@@ -73,9 +74,37 @@ function buildTrophy() {
   const s = 2 / 1080;
   group.scale.setScalar(s);
   group.rotation.x = Math.PI;
-  group.position.set((-935 / 2) * s, 1058 * s, 0); // 1058 = the plinth's foot in the SVG
+  group.position.set(-468 * s, 1058 * s, 0); // the SVG's centre line, and the plinth's foot
   const holder = new THREE.Group();
   holder.add(group);
+
+  // The plaque: a plate on the front of the plinth, sized from a photo of the
+  // real trophy (the SVG's plaque is bigger and goes through the plinth). In
+  // SVG units: centred in the plinth's old plaque cut-out, 382 × 70.
+  const PLAQUE = { x: 277, y: 867, w: 382, h: 70 };
+  const plaqueShape = new THREE.Shape();
+  plaqueShape.moveTo(PLAQUE.x, PLAQUE.y);
+  plaqueShape.lineTo(PLAQUE.x + PLAQUE.w, PLAQUE.y);
+  plaqueShape.lineTo(PLAQUE.x + PLAQUE.w, PLAQUE.y + PLAQUE.h);
+  plaqueShape.lineTo(PLAQUE.x, PLAQUE.y + PLAQUE.h);
+  plaqueShape.closePath();
+  const wreathShapes = data.paths[0].toShapes();
+
+  // The plinth without its cut-out, so the smaller plate sits on a flat face.
+  const plinthShapes = data.paths[2].toShapes();
+  for (const sh of plinthShapes) sh.holes = [];
+
+  // The engraving: the text as a frosted (matte, paler) finish on the plate,
+  // drawn on a canvas and laid just in front of it.
+  const engraving = new THREE.MeshPhysicalMaterial({
+    metalness: 0.85,
+    roughness: 0.55,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  engraving.alphaMap = plaqueText('Gamernes Gamer', PLAQUE.w / PLAQUE.h);
 
   /** (Re)builds the meshes at the thicknesses in `settings`. */
   function rebuild() {
@@ -86,32 +115,97 @@ function buildTrophy() {
     const wreath = settings.wreathMm * PX_PER_MM;
     const base = settings.baseMm * PX_PER_MM;
     // The SVG's paths: [0] wreath + controller, [1] the same outline again
-    // (skipped), [2] the plinth, [3] the plaque on the plinth (raised 2 mm).
+    // (skipped), [2] the plinth, [3] its plaque (replaced by PLAQUE above).
     // Bevels stay under a third of the depth, or a thin part turns to pillow.
+    // The plate is 1 mm thick, on the front only, its back sunk 1 unit into
+    // the plinth's front face (which the 4-unit bevel moves out). The group
+    // is turned over, so the front is at -z here.
+    const plate = 1 * PX_PER_MM;
+    const plateZ = -(base / 2 + 4 - 1 + plate / 2);
     const parts = [
-      { path: 0, depth: wreath, bevel: Math.min(4, wreath * 0.3), mat },
-      { path: 2, depth: base, bevel: 4, mat: plinthMat },
-      { path: 3, depth: base + 4 * PX_PER_MM, bevel: 2, mat },
+      { shapes: wreathShapes, depth: wreath, bevel: Math.min(4, wreath * 0.3), mat },
+      { shapes: plinthShapes, depth: base, bevel: 4, mat: plinthMat },
+      { shapes: [plaqueShape], depth: plate, bevel: 0.6, mat, z: plateZ },
     ];
     for (const p of parts) {
-      const geo = new THREE.ExtrudeGeometry(data.paths[p.path].toShapes(), {
+      let geo = new THREE.ExtrudeGeometry(p.shapes, {
         depth: p.depth,
         bevelEnabled: true,
         bevelThickness: p.bevel,
         bevelSize: p.bevel * 0.8,
-        bevelSegments: 4,
+        bevelSegments: 10,
         curveSegments: 24,
       });
-      geo.translate(0, 0, -p.depth / 2);
+      // ExtrudeGeometry shades every triangle flat, so in chrome the rounded
+      // edge reads as a row of strips with bright dots. Smooth the shading
+      // across gentle angles; real corners (over 40°) stay crisp.
+      geo = smoothEdges(geo);
+      geo.translate(0, 0, -p.depth / 2 + (p.z ?? 0));
       const mesh = new THREE.Mesh(geo, p.mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
     }
+    // The text, on the plate's front face (turned back over to read upright).
+    const text = new THREE.Mesh(new THREE.PlaneGeometry(PLAQUE.w, PLAQUE.h), engraving);
+    text.rotation.x = Math.PI;
+    text.position.set(PLAQUE.x + PLAQUE.w / 2, PLAQUE.y + PLAQUE.h / 2, plateZ - plate / 2 - 0.6 - 0.05);
+    group.add(text);
   }
   rebuild();
-  return { trophy: holder, material: mat, plinthMaterial: plinthMat, rebuild };
+  return { trophy: holder, material: mat, plinthMaterial: plinthMat, engraving, rebuild };
 }
+
+/**
+ * ExtrudeGeometry shades every triangle flat, so in chrome a rounded edge
+ * reads as a row of strips with bright dots. This smooths the shading across
+ * gentle angles (the bevel, curved sides) and keeps real corners (over 40°)
+ * crisp. The flat front and back stay exactly flat: smoothing them too would
+ * tilt their long thin triangles towards the edge and show as wedges.
+ */
+function smoothEdges(geo) {
+  const flat = geo.getAttribute('normal').array.slice();
+  const out = toCreasedNormals(geo, THREE.MathUtils.degToRad(40));
+  const n = out.getAttribute('normal').array;
+  // Same vertex order: ExtrudeGeometry is non-indexed, so nothing is reordered.
+  for (let i = 0; i < flat.length; i += 3) {
+    if (Math.abs(flat[i + 2]) > 0.9999) {
+      n[i] = flat[i];
+      n[i + 1] = flat[i + 1];
+      n[i + 2] = flat[i + 2];
+    }
+  }
+  out.getAttribute('normal').needsUpdate = true;
+  return out;
+}
+
+/**
+ * The plaque's text as an alpha map: white letters on black, centred, about
+ * 82% of the plate's width like the real one. A serif, as engraved on the
+ * trophy.
+ */
+function plaqueText(text, aspect) {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = Math.round(2048 / aspect);
+  const g = c.getContext('2d');
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, c.width, c.height);
+  const family = PLAQUE_FONT;
+  let size = c.height * 0.5;
+  g.font = `${size}px ${family}`;
+  size *= (c.width * 0.82) / g.measureText(text).width;
+  size = Math.min(size, c.height * 0.75);
+  g.font = `${size}px ${family}`;
+  g.fillStyle = '#fff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, c.width / 2, c.height * 0.52);
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 8;
+  return tex;
+}
+const PLAQUE_FONT = '"EB Garamond", serif';
 
 function radialTexture(inner, outer) {
   const c = document.createElement('canvas');
@@ -284,8 +378,6 @@ function buildReveal() {
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    time: { value: 0 },
-    grain: { value: 0.06 },
     vignette: { value: 1 },
     fade: { value: 1 },
     flash: { value: 0 },
@@ -296,9 +388,8 @@ const GradeShader = {
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float time, grain, vignette, fade, flash, aspect;
+    uniform float vignette, fade, flash, aspect;
     varying vec2 vUv;
-    float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       vec2 d = vUv - 0.5;
       // Slight chromatic fringe towards the edges.
@@ -310,13 +401,16 @@ const GradeShader = {
       col += flash * vec3(1.0, 0.35, 0.42) * 0.6;
       float v = smoothstep(0.85, 0.2, length(d * vec2(aspect, 1.0)) * 0.9);
       col *= mix(1.0, v, vignette);
-      col += (rand(vUv * 1000.0 + fract(time * 7.13)) - 0.5) * grain;
       gl_FragColor = vec4(col * fade, 1.0);
     }`,
 };
 
 export async function createTeaser(canvas) {
-  await document.fonts.load('150px "Martian Mono"');
+  // The plaque's font is loaded here, not by CSS, so it's certainly ready
+  // before the plaque text is drawn (EB Garamond, OFL, in public/fonts).
+  const garamond = new FontFace('EB Garamond', 'url(/fonts/EBGaramond.ttf)', { weight: '400 800' });
+  document.fonts.add(garamond);
+  await Promise.all([document.fonts.load('150px "Martian Mono"'), garamond.load()]);
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -335,7 +429,7 @@ export async function createTeaser(canvas) {
 
   // Trophy + the reflections it shows (a cube camera at its centre renders
   // the room, screens included, into its environment map every frame).
-  const { trophy, material, plinthMaterial, rebuild: rebuildTrophy } = buildTrophy();
+  const { trophy, material, plinthMaterial, engraving, rebuild: rebuildTrophy } = buildTrophy();
 
   scene.add(trophy);
   const cubeRT = new THREE.WebGLCubeRenderTarget(256, {
@@ -347,7 +441,7 @@ export async function createTeaser(canvas) {
   // CubeCamera's six child cameras need the layer too.
   cubeCam.children.forEach((c) => c.layers.enable(REFLECT_ONLY));
   scene.add(cubeCam);
-  material.envMap = plinthMaterial.envMap = cubeRT.texture;
+  material.envMap = plinthMaterial.envMap = engraving.envMap = cubeRT.texture;
 
   // Floor: a faint mirror under a dark, slightly rough top layer.
   const mirror = new Reflector(new THREE.CircleGeometry(12, 64), {
@@ -448,8 +542,16 @@ export async function createTeaser(canvas) {
   const reveal = buildReveal();
   overlay.add(reveal.mesh);
 
-  // Post: depth of field → date → bloom → grade/grain → tone map.
-  const composer = new EffectComposer(renderer);
+  // Post: depth of field → date → bloom → grade → tone map. (No film grain:
+  // it's noise that can't be compressed, so it's added in the edit instead.)
+  // The chain renders into its own buffers, so the canvas's `antialias` does
+  // nothing: the buffers get multisampling (MSAA) instead. Exports can also
+  // supersample (render bigger, scale down; see main.js) and then skip MSAA.
+  const MSAA = Math.min(4, renderer.capabilities.maxSamples);
+  const composer = new EffectComposer(
+    renderer,
+    new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: MSAA }),
+  );
   composer.addPass(new RenderPass(scene, camera));
   const bokeh = new BokehPass(scene, camera, {
     focus: 3,
@@ -473,6 +575,11 @@ export async function createTeaser(canvas) {
     }),
   );
   const bloom = new UnrealBloomPass(new THREE.Vector2(960, 540), 0.4, 0.4, 1.0);
+  // Bloom's blur is counted in pixels: at a fixed internal size it spreads
+  // the same share of the frame at any output size (preview, 1080p, 4K,
+  // supersampled), so exports look like the preview.
+  const bloomSetSize = bloom.setSize.bind(bloom);
+  bloom.setSize = (w, h) => bloomSetSize(960, Math.round((960 * h) / w));
   composer.addPass(bloom);
   const grade = new ShaderPass(GradeShader);
   composer.addPass(grade);
@@ -481,7 +588,15 @@ export async function createTeaser(canvas) {
   let freeCamera = false;
   const v3 = new THREE.Vector3();
 
-  function setSize(w, h, pixelRatio = 1) {
+  /** `msaa`: multisample the render (on by default); off when supersampling. */
+  function setSize(w, h, pixelRatio = 1, { msaa = true } = {}) {
+    const samples = msaa ? MSAA : 0;
+    for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+      if (rt.samples !== samples) {
+        rt.samples = samples;
+        rt.dispose();
+      }
+    }
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(w, h, false);
     composer.setPixelRatio(pixelRatio);
@@ -508,6 +623,9 @@ export async function createTeaser(canvas) {
 
     renderer.toneMappingExposure = settings.exposure;
     material.color.set(settings.trophyColor);
+    // Engraved letters: the plate's colour, paler and frosted.
+    engraving.color.copy(material.color).lerp(WHITE, 0.45);
+    engraving.envMapIntensity = settings.envIntensity;
     material.metalness = settings.metalness;
     material.roughness = settings.roughness;
     material.envMapIntensity = plinthMaterial.envMapIntensity = settings.envIntensity;
@@ -557,8 +675,6 @@ export async function createTeaser(canvas) {
     reveal.update(t, v.reveal);
 
     bloom.strength = v.bloom * 0.4 * settings.bloom;
-    grade.uniforms.time.value = t;
-    grade.uniforms.grain.value = settings.grain;
     grade.uniforms.vignette.value = settings.vignette;
     grade.uniforms.fade.value = v.fade;
     grade.uniforms.flash.value = s.flash * 0.25;
@@ -591,5 +707,14 @@ export async function createTeaser(canvas) {
     setFreeCamera(on) {
       freeCamera = on;
     },
+    /** The largest render size (px per side) this GPU allows. */
+    maxSize: (() => {
+      const gl = renderer.getContext();
+      return Math.min(
+        renderer.capabilities.maxTextureSize,
+        gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+        ...gl.getParameter(gl.MAX_VIEWPORT_DIMS),
+      );
+    })(),
   };
 }
