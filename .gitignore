@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-ssr/
+*.local
+
+# renders, exports and footage (big binaries; public/clips/.gitkeep stays)
+renders/
+*.mp4
+*.mov
+*.webm
+
+# logs
+*.log
+npm-debug.log*
+
+# editors and OS
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# env
+.env
+.env.*

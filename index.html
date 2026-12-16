@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GG S5 teaser — shot generator</title>
+    <style>
+      @font-face {
+        font-family: 'Martian Mono';
+        src: url('/fonts/MartianMono-Regular.ttf') format('truetype');
+      }
+      :root {
+        --bg: #17181a;
+        --surface: #1c1d1f;
+        --text: #e6e1db;
+        --muted: #8a847e;
+        --border: #222120;
+        --accent: #e8334a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        color: var(--text);
+        font:
+          12px 'Martian Mono',
+          monospace;
+      }
+      body {
+        display: grid;
+        grid-template-columns: 260px 1fr;
+        grid-template-rows: 1fr auto;
+      }
+      #side {
+        grid-row: 1 / 3;
+        background: var(--bg);
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #side h1 {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--muted);
+        margin: 12px 12px 8px;
+        letter-spacing: 0.08em;
+      }
+      #shots {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        overflow: auto;
+        flex: 1;
+      }
+      #shots li {
+        display: grid;
+        grid-template-columns: 24px 1fr auto;
+        gap: 6px;
+        padding: 8px 12px;
+        border-top: 1px solid var(--border);
+        cursor: pointer;
+      }
+      #shots li:hover {
+        background: var(--surface);
+      }
+      #shots li.on {
+        background: var(--surface);
+        box-shadow: inset 2px 0 var(--accent);
+      }
+      #shots .n,
+      #shots .d {
+        color: var(--muted);
+      }
+      #shots .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 10px 12px;
+        border-top: 1px solid var(--border);
+      }
+      .tools button {
+        padding: 4px 8px;
+      }
+      #ai {
+        border-top: 1px solid var(--border);
+      }
+      #ai textarea {
+        display: block;
+        width: calc(100% - 24px);
+        margin: 0 12px;
+        resize: vertical;
+        font: inherit;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid #3a3836;
+        padding: 6px 8px;
+      }
+      #ai textarea:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+      #ai .tools {
+        border-top: 0;
+      }
+      #ai-status {
+        color: var(--muted);
+        padding: 0 12px 12px;
+        font-size: 11px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+      #ai-status:empty {
+        display: none;
+      }
+      button:disabled {
+        opacity: 0.4;
+        pointer-events: none;
+      }
+      body.free #setfrom,
+      body.free #setto {
+        border-color: var(--accent);
+      }
+      #stage {
+        position: relative;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        min-height: 0;
+      }
+      canvas {
+        display: block;
+      }
+      #bar {
+        background: var(--bg);
+        border-top: 1px solid var(--border);
+        padding: 10px 14px;
+        display: grid;
+        gap: 8px;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      #scrub {
+        position: relative;
+        flex: 1;
+      }
+      #time {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+      button,
+      select,
+      input[type='number'] {
+        font: inherit;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid #3a3836;
+        padding: 5px 10px;
+      }
+      input[type='number'] {
+        width: 72px;
+      }
+      button:hover {
+        border-color: var(--accent);
+      }
+      #readout,
+      #status {
+        color: var(--muted);
+      }
+      .lil-gui.root {
+        max-height: calc(100vh - 150px);
+        overflow-y: auto;
+      }
+      body.bare #bar,
+      body.bare #side,
+      body.bare .lil-gui {
+        display: none;
+      }
+      body.bare {
+        display: block;
+      }
+      body.bare #stage {
+        display: block;
+      }
+      body.exporting #stage canvas {
+        width: auto !important;
+        height: auto !important;
+        max-width: 100%;
+        max-height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="side">
+      <h1>SHOTS</h1>
+      <ul id="shots"></ul>
+      <div class="tools">
+        <button id="new" title="A new shot starting from the current view">New</button>
+        <button id="dup">Duplicate</button>
+        <button id="up" title="Move up">↑</button>
+        <button id="down" title="Move down">↓</button>
+        <button id="del">Delete</button>
+      </div>
+      <div class="tools">
+        <button id="savejson">Save JSON</button>
+        <button id="loadjson">Load JSON</button>
+        <button id="reset">Presets</button>
+        <input id="file" type="file" accept=".json,application/json" hidden />
+      </div>
+      <div id="ai">
+        <h1>AI SHOT</h1>
+        <textarea
+          id="ai-text"
+          rows="4"
+          placeholder="e.g. Low angle, slow push up to the controller, red rim only, walls dark, flashes on 1 and 2.5 s"
+        ></textarea>
+        <div class="tools">
+          <button id="ai-new" title="Add a new shot from the description (after the selected one)">New shot</button>
+          <button id="ai-edit" title="Change the selected shot as described">Change this shot</button>
+          <button id="ai-undo" hidden>Undo</button>
+        </div>
+        <div id="ai-status"></div>
+      </div>
+    </div>
+    <div id="stage"><canvas id="c"></canvas></div>
+    <div id="bar">
+      <div class="row">
+        <button id="play">Play</button>
+        <div id="scrub"><input id="time" type="range" min="0" max="1" step="0.0001" value="0" /></div>
+        <span id="readout"></span>
+      </div>
+      <div class="row">
+        <label><input id="free" type="checkbox" /> Free camera (drag / right-drag / scroll)</label>
+        <button id="gofrom">View start</button>
+        <button id="goto">View end</button>
+        <button id="setfrom" title="Use the free camera's view as the shot's first frame">Set start</button>
+        <button id="setto" title="Use the free camera's view as the shot's last frame">Set end</button>
+        <button id="still">Save still (PNG)</button>
+        <span style="flex: 1"></span>
+        <select id="res">
+          <option value="1920x1080">1920×1080</option>
+          <option value="2560x1440">2560×1440</option>
+          <option value="3840x2160">3840×2160</option>
+          <option value="1280x720">1280×720 (draft)</option>
+        </select>
+        <select id="fps">
+          <option>24</option>
+          <option>25</option>
+          <option selected>30</option>
+          <option>50</option>
+          <option>60</option>
+        </select>
+        <button id="export">Export shot</button>
+        <button id="exportall">Export all</button>
+      </div>
+      <div class="row">
+        <span id="status">Space: play/pause · ←/→: 1 s · Shift+←/→: 1 frame · ↑/↓: previous/next shot</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

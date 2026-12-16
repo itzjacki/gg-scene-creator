@@ -1,0 +1,595 @@
+import * as THREE from 'three';
+import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import trophySvg from '../assets/trophy.svg?raw';
+import { CLIPS, REVEAL } from './config.js';
+import { PlaceholderClip, VideoClip } from './clips.js';
+
+// Site tokens.
+const BG = 0x0b0b0c; // a step darker than --color-bg (#17181a): this is a void, not a page
+const ACCENT = 0xe8334a;
+const TEXT = '#e6e1db';
+
+/** Layer only the reflection camera sees: screens that exist just to be reflected. */
+const REFLECT_ONLY = 1;
+/** Layer only the main camera sees: the glow (reflected, it turns the trophy into a lamp). */
+const CAMERA_ONLY = 2;
+
+/** Live-tweakable multipliers (the GUI edits these). */
+export const settings = {
+  exposure: 1.0,
+  trophyColor: '#e8334a',
+  metalness: 0.85,
+  roughness: 0.24,
+  envIntensity: 1.6,
+  clips: 1,
+  reflections: 1,
+  aperture: 1,
+  bloom: 1,
+  grain: 0.06,
+  vignette: 1,
+  floorMirror: 0.35,
+  softboxes: 1,
+  dust: 1,
+  showScreens: true,
+  // 'walls': the room is four curved video walls. 'ring': separate screens.
+  layout: 'walls',
+  // Trophy thickness in mm, taking the trophy as TROPHY_CM tall.
+  wreathMm: 2.5,
+  baseMm: 55,
+};
+
+/** The trophy's assumed real height, only used to turn the mm above into model units. */
+export const TROPHY_CM = 30;
+const PX_PER_MM = 1080 / (TROPHY_CM * 10); // the SVG is 1080 px tall
+
+function buildTrophy() {
+  const data = new SVGLoader().parse(trophySvg);
+  const group = new THREE.Group();
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: ACCENT,
+    metalness: settings.metalness,
+    roughness: settings.roughness,
+    clearcoat: 1,
+    clearcoatRoughness: 0.08,
+  });
+  // The plinth is dark satin, so the red reads as the trophy, not the stand.
+  const plinthMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1c1416,
+    metalness: 0.5,
+    roughness: 0.42,
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.2,
+  });
+  // SVG units → world: 1080 px tall → 2 units, y up, centred on x, foot on y = 0.
+  // A half turn about x flips the SVG's downward y without mirroring the
+  // geometry (a negative scale would turn the faces inside out).
+  const s = 2 / 1080;
+  group.scale.setScalar(s);
+  group.rotation.x = Math.PI;
+  group.position.set((-935 / 2) * s, 1058 * s, 0); // 1058 = the plinth's foot in the SVG
+  const holder = new THREE.Group();
+  holder.add(group);
+
+  /** (Re)builds the meshes at the thicknesses in `settings`. */
+  function rebuild() {
+    for (const m of [...group.children]) {
+      m.geometry.dispose();
+      group.remove(m);
+    }
+    const wreath = settings.wreathMm * PX_PER_MM;
+    const base = settings.baseMm * PX_PER_MM;
+    // The SVG's paths: [0] wreath + controller, [1] the same outline again
+    // (skipped), [2] the plinth, [3] the plaque on the plinth (raised 2 mm).
+    // Bevels stay under a third of the depth, or a thin part turns to pillow.
+    const parts = [
+      { path: 0, depth: wreath, bevel: Math.min(4, wreath * 0.3), mat },
+      { path: 2, depth: base, bevel: 4, mat: plinthMat },
+      { path: 3, depth: base + 4 * PX_PER_MM, bevel: 2, mat },
+    ];
+    for (const p of parts) {
+      const geo = new THREE.ExtrudeGeometry(data.paths[p.path].toShapes(), {
+        depth: p.depth,
+        bevelEnabled: true,
+        bevelThickness: p.bevel,
+        bevelSize: p.bevel * 0.8,
+        bevelSegments: 4,
+        curveSegments: 24,
+      });
+      geo.translate(0, 0, -p.depth / 2);
+      const mesh = new THREE.Mesh(geo, p.mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
+  rebuild();
+  return { trophy: holder, material: mat, plinthMaterial: plinthMat, rebuild };
+}
+
+function radialTexture(inner, outer) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grad.addColorStop(0, inner);
+  grad.addColorStop(1, outer);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Screens the camera sees. 'walls': four curved video walls, a quarter of
+ * the room each, filling it floor to (16:9) top. 'ring': separate screens
+ * around the trophy, some high, some low.
+ */
+function buildScreens() {
+  const screens = [];
+  const R = 6;
+  const quarter = Math.PI / 2;
+  const height = (R * quarter * 9) / 16; // keeps each wall 16:9
+  for (let i = 0; i < 4; i++) {
+    // Theta is measured from +z; wall 2 is behind the trophy from the front.
+    const geo = new THREE.CylinderGeometry(R, R, height, 64, 1, true, i * quarter - quarter / 2, quarter);
+    // Mirror in x so the inside faces in and the picture reads the right way round.
+    geo.scale(-1, 1, 1);
+    geo.translate(0, height / 2, 0);
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: true }),
+    );
+    screens.push({ mesh, seed: 40 + i, kind: 'visible', layout: 'walls' });
+  }
+  const n = 9;
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * Math.PI * 2 + 0.35;
+    const r = 6 + (i % 3) * 0.6;
+    const w = 2.6 + (i % 2) * 0.8;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, (w * 9) / 16),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        toneMapped: false,
+        fog: true,
+      }),
+    );
+    mesh.position.set(Math.sin(ang) * r, 1.2 + ((i * 7) % 4) * 0.45, Math.cos(ang) * r);
+    mesh.lookAt(0, mesh.position.y * 0.6, 0);
+    screens.push({ mesh, seed: i, kind: 'visible', layout: 'ring' });
+  }
+  // Reflection-only: a tight arc in front of the trophy, behind the camera.
+  for (let i = 0; i < 5; i++) {
+    const ang = ((i - 2) / 4) * Math.PI * 0.9;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.2, 1.24),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    mesh.position.set(Math.sin(ang) * 2.6, 1.1 + (i % 2) * 0.9, Math.cos(ang) * 2.6);
+    mesh.lookAt(0, 1.1, 0);
+    mesh.layers.set(REFLECT_ONLY);
+    screens.push({ mesh, seed: 20 + i, kind: 'reflect' });
+  }
+  return screens;
+}
+
+function buildDust() {
+  const count = 600;
+  const pos = new Float32Array(count * 3);
+  const seeds = [];
+  for (let i = 0; i < count; i++) {
+    const s = [Math.random(), Math.random(), Math.random(), Math.random()];
+    seeds.push(s);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 0.012,
+    color: 0xff9aa6,
+    transparent: true,
+    opacity: 0.6,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  return {
+    points,
+    update(t) {
+      for (let i = 0; i < count; i++) {
+        const [a, b, c, d] = seeds[i];
+        const y = (b * 3.2 + t * (0.02 + d * 0.04)) % 3.2;
+        pos[i * 3] = (a - 0.5) * 5 + Math.sin(t * 0.3 + d * 10) * 0.1;
+        pos[i * 3 + 1] = y;
+        pos[i * 3 + 2] = (c - 0.5) * 4;
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+  };
+}
+
+/** The date: drawn on a canvas, shown on a plane in front of the trophy. */
+function buildReveal() {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = 512;
+  const g = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 0.6),
+    new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      toneMapped: false,
+      depthTest: false,
+    }),
+  );
+  mesh.position.set(0, 0.5, 1.9);
+  const GLYPHS = '0123456789ÅÆØ.–';
+  let last = '';
+  return {
+    mesh,
+    update(t, k) {
+      mesh.visible = k > 0;
+      if (!mesh.visible) return;
+      // Type out with a scramble, like a timing board settling.
+      const tick = Math.floor(t * 24);
+      const line = (text, delay) => {
+        const p = Math.min(1, Math.max(0, (k - delay) / (1 - delay)));
+        const shown = Math.floor(p * text.length);
+        let out = '';
+        for (let i = 0; i < text.length; i++) {
+          if (i < shown || text[i] === ' ') out += text[i];
+          else if (i < shown + 3 && p > 0) out += GLYPHS[(tick * 7 + i * 13) % GLYPHS.length];
+          else out += ' ';
+        }
+        return out;
+      };
+      const big = line(REVEAL.big, 0);
+      const small = line(REVEAL.small, 0.4);
+      const key = big + '|' + small + '|' + Math.min(1, k * 3).toFixed(2);
+      if (key === last) return;
+      last = key;
+      g.clearRect(0, 0, c.width, c.height);
+      g.textAlign = 'center';
+      g.fillStyle = TEXT;
+      g.font = '400 150px "Martian Mono", monospace';
+      g.fillText(big, 1024, 250);
+      // Hairline rule in the accent, drawing out from the centre.
+      const rw = 1700 * Math.min(1, k * 3);
+      g.fillStyle = '#e8334a';
+      g.fillRect(1024 - rw / 2, 300, rw, 6);
+      g.fillStyle = '#8a847e';
+      g.font = '400 60px "Martian Mono", monospace';
+      g.fillText(small, 1024, 410);
+      tex.needsUpdate = true;
+    },
+  };
+}
+
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    time: { value: 0 },
+    grain: { value: 0.06 },
+    vignette: { value: 1 },
+    fade: { value: 1 },
+    flash: { value: 0 },
+    aspect: { value: 16 / 9 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float time, grain, vignette, fade, flash, aspect;
+    varying vec2 vUv;
+    float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main() {
+      vec2 d = vUv - 0.5;
+      // Slight chromatic fringe towards the edges.
+      float ca = 0.0025 * dot(d, d) * 4.0;
+      vec3 col;
+      col.r = texture2D(tDiffuse, vUv + d * ca).r;
+      col.g = texture2D(tDiffuse, vUv).g;
+      col.b = texture2D(tDiffuse, vUv - d * ca).b;
+      col += flash * vec3(1.0, 0.35, 0.42) * 0.6;
+      float v = smoothstep(0.85, 0.2, length(d * vec2(aspect, 1.0)) * 0.9);
+      col *= mix(1.0, v, vignette);
+      col += (rand(vUv * 1000.0 + fract(time * 7.13)) - 0.5) * grain;
+      gl_FragColor = vec4(col * fade, 1.0);
+    }`,
+};
+
+export async function createTeaser(canvas) {
+  await document.fonts.load('150px "Martian Mono"');
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    preserveDrawingBuffer: true,
+  });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(BG);
+  scene.fog = new THREE.FogExp2(BG, 0.06);
+
+  const camera = new THREE.PerspectiveCamera(30, 16 / 9, 0.05, 100);
+
+  // Trophy + the reflections it shows (a cube camera at its centre renders
+  // the room, screens included, into its environment map every frame).
+  const { trophy, material, plinthMaterial, rebuild: rebuildTrophy } = buildTrophy();
+
+  scene.add(trophy);
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, {
+    type: THREE.HalfFloatType,
+  });
+  const cubeCam = new THREE.CubeCamera(0.1, 50, cubeRT);
+  cubeCam.position.set(0, 1.1, 0);
+  cubeCam.layers.enable(REFLECT_ONLY);
+  // CubeCamera's six child cameras need the layer too.
+  cubeCam.children.forEach((c) => c.layers.enable(REFLECT_ONLY));
+  scene.add(cubeCam);
+  material.envMap = plinthMaterial.envMap = cubeRT.texture;
+
+  // Floor: a faint mirror under a dark, slightly rough top layer.
+  const mirror = new Reflector(new THREE.CircleGeometry(12, 64), {
+    textureWidth: 1024,
+    textureHeight: 1024,
+    color: 0x777777,
+  });
+  mirror.rotation.x = -Math.PI / 2;
+  mirror.position.y = -0.005;
+  scene.add(mirror);
+  const floor = new THREE.Mesh(
+    new THREE.CircleGeometry(12, 64),
+    new THREE.MeshStandardMaterial({
+      color: 0x0e0e10,
+      roughness: 0.55,
+      metalness: 0.2,
+      transparent: true,
+    }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // Lights.
+  const key = new THREE.SpotLight(0xfff1e6, 0, 14, 0.5, 0.7, 1.5);
+  key.position.set(1.6, 3.2, 3.6);
+  key.target.position.set(0, 1, 0);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  scene.add(key, key.target);
+
+  const rims = [
+    [[-2.2, 2.4, -2.2], 0xff2a40],
+    [[2.2, 2.0, -2.4], 0xffd9cc],
+    [[0, 3.6, -1.2], 0xff2a40],
+  ].map(([p, colour]) => {
+    const l = new THREE.SpotLight(colour, 0, 12, 0.6, 0.6, 1.2);
+    l.position.set(...p);
+    l.target.position.set(0, 1, 0);
+    scene.add(l, l.target);
+    return l;
+  });
+
+  const sweep = new THREE.SpotLight(0xffd6dc, 0, 8, 0.18, 0.5, 1.2);
+  sweep.position.set(0, 2.4, 2.4);
+  scene.add(sweep, sweep.target);
+
+  // The red glow behind the trophy (the site's backlight).
+  const glow = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.5, 4.5),
+    new THREE.MeshBasicMaterial({
+      map: radialTexture('rgba(255,40,64,0.7)', 'rgba(255,40,64,0)'),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      fog: false,
+    }),
+  );
+  glow.layers.set(CAMERA_ONLY);
+  camera.layers.enable(CAMERA_ONLY);
+  scene.add(glow);
+
+  // Softboxes: emissive strips only the reflections see, so the metal has
+  // highlights to show (a metal surface with nothing to reflect is black).
+  const softboxes = [
+    { size: [0.5, 3.2], pos: [-2.4, 1.4, 0.6], colour: 0xff2a40 },
+    { size: [0.5, 3.2], pos: [2.4, 1.4, 0.6], colour: 0xff2a40 },
+    { size: [3.0, 1.0], pos: [0, 4.0, 1.2], colour: 0xfff1e6 },
+  ].map((b) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(...b.size),
+      new THREE.MeshBasicMaterial({
+        color: b.colour,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    m.position.set(...b.pos);
+    m.lookAt(0, 1.1, 0);
+    m.layers.set(REFLECT_ONLY);
+    m.userData.colour = new THREE.Color(b.colour);
+    scene.add(m);
+    return m;
+  });
+
+  const dust = buildDust();
+  scene.add(dust.points);
+
+  // Clips and screens.
+  const clips = CLIPS.map((c, i) => (c.src ? new VideoClip(i, c.src, c.in) : new PlaceholderClip(i, c.look)));
+  const screens = buildScreens();
+  screens.forEach((s) => scene.add(s.mesh));
+
+  // The date is in a second scene drawn after the depth of field, so it
+  // stays sharp whatever the lens is doing.
+  const overlay = new THREE.Scene();
+  const reveal = buildReveal();
+  overlay.add(reveal.mesh);
+
+  // Post: depth of field → date → bloom → grade/grain → tone map.
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bokeh = new BokehPass(scene, camera, {
+    focus: 3,
+    aperture: 0.002,
+    maxblur: 0.012,
+  });
+  composer.addPass(bokeh);
+  const overlayPass = new RenderPass(overlay, camera);
+  overlayPass.clear = false;
+  overlayPass.clearDepth = true;
+  composer.addPass(overlayPass);
+  // Clamp the HDR image first: a near-mirror catching a spotlight gives
+  // pixels in the hundreds, which bloom smears over half the frame. Past ~3
+  // tone mapping draws white anyway, so nothing visible is lost.
+  composer.addPass(
+    new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: GradeShader.vertexShader,
+      fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+        void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = vec4(min(c.rgb, vec3(3.0)), c.a); }`,
+    }),
+  );
+  const bloom = new UnrealBloomPass(new THREE.Vector2(960, 540), 0.4, 0.4, 1.0);
+  composer.addPass(bloom);
+  const grade = new ShaderPass(GradeShader);
+  composer.addPass(grade);
+  composer.addPass(new OutputPass());
+
+  let freeCamera = false;
+  const v3 = new THREE.Vector3();
+
+  function setSize(w, h, pixelRatio = 1) {
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(w, h, false);
+    composer.setPixelRatio(pixelRatio);
+    composer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    grade.uniforms.aspect.value = w / h;
+  }
+
+  /** Puts the whole world in its state for time t (s). `exact` = export. */
+  async function update(t, s, exact = false) {
+    const v = s.values;
+    if (!freeCamera) {
+      camera.position.set(...s.camera.pos);
+      camera.lookAt(...s.camera.look);
+      camera.fov = s.camera.fov;
+      camera.updateProjectionMatrix();
+    }
+    const focusDist = freeCamera
+      ? camera.position.distanceTo(v3.set(0, 1, 0))
+      : camera.position.distanceTo(v3.set(...s.camera.focus));
+    bokeh.uniforms.focus.value = focusDist;
+    bokeh.uniforms.aperture.value = v.aperture * 0.0012 * settings.aperture;
+
+    renderer.toneMappingExposure = settings.exposure;
+    material.color.set(settings.trophyColor);
+    material.metalness = settings.metalness;
+    material.roughness = settings.roughness;
+    material.envMapIntensity = plinthMaterial.envMapIntensity = settings.envIntensity;
+
+    key.intensity = v.key * 25;
+    rims.forEach((l, i) => (l.intensity = v.rim * (i === 2 ? 8 : 14) * (1 + s.flash * 0.6)));
+    sweep.intensity = v.sweep * 30;
+    softboxes.forEach((b, i) =>
+      b.material.color
+        .copy(b.userData.colour)
+        .multiplyScalar((i === 2 ? v.key : v.rim) * 1.5 * settings.softboxes),
+    );
+    sweep.position.x = v.sweepX;
+    sweep.target.position.set(v.sweepX * 0.4, 1.2, 0);
+    // The glow always sits just behind the trophy as seen from the camera.
+    v3.set(0, 1.2, 0).sub(camera.position).setY(0).normalize();
+    glow.position.set(v3.x * 1.1, 1.2, v3.z * 1.1);
+    glow.quaternion.copy(camera.quaternion);
+    glow.material.opacity = Math.min(1, v.glow * 0.22);
+    glow.scale.setScalar(0.9 + v.glow * 0.15);
+    dust.update(t);
+    dust.points.material.opacity = 0.5 * v.dust * settings.dust;
+    floor.material.opacity = 1 - settings.floorMirror;
+
+    // Each screen shows one clip at a time and cuts every `cutEvery` s.
+    const ct = s.clipTime;
+    const slot = v.cutEvery > 0 ? Math.floor(ct / v.cutEvery) : 0;
+    const active = new Set();
+    for (const sc of screens) {
+      const idx =
+        Math.floor(Math.abs(Math.sin((slot + 1) * 12.9898 + sc.seed * 78.233) * 43758.5453)) % clips.length;
+      const clip = clips[idx];
+      const lvl = sc.kind === 'visible' ? v.clips * settings.clips : v.reflections * settings.reflections;
+      sc.mesh.visible =
+        settings.showScreens && lvl > 0.001 && (sc.kind !== 'visible' || sc.layout === settings.layout);
+      if (!sc.mesh.visible) continue;
+      active.add(clip);
+      if (sc.mesh.material.map !== clip.texture) {
+        sc.mesh.material.map = clip.texture;
+        sc.mesh.material.needsUpdate = true;
+      }
+      sc.mesh.material.color.setScalar(lvl * (1 + s.flash * 0.5));
+    }
+    await Promise.all([...active].map((c) => c.prepare(ct, exact)));
+    for (const c of clips) if (!active.has(c) && c.pause) c.pause();
+
+    reveal.update(t, v.reveal);
+
+    bloom.strength = v.bloom * 0.4 * settings.bloom;
+    grade.uniforms.time.value = t;
+    grade.uniforms.grain.value = settings.grain;
+    grade.uniforms.vignette.value = settings.vignette;
+    grade.uniforms.fade.value = v.fade;
+    grade.uniforms.flash.value = s.flash * 0.25;
+  }
+
+  // Debug: ?off=dust,glow,bloom,bokeh,screens,floor hides parts.
+  const off = new Set((new URLSearchParams(location.search).get('off') ?? '').split(','));
+  if (off.has('bloom')) bloom.enabled = false;
+  if (off.has('bokeh')) bokeh.enabled = false;
+
+  function render() {
+    if (off.has('dust')) dust.points.visible = false;
+    if (off.has('glow')) glow.visible = false;
+    if (off.has('floor')) mirror.visible = floor.visible = false;
+    // Refresh the trophy's reflections without the trophy itself in them.
+    trophy.visible = false;
+    cubeCam.update(renderer, scene);
+    trophy.visible = true;
+    composer.render();
+  }
+
+  return {
+    renderer,
+    camera,
+    scene,
+    setSize,
+    update,
+    render,
+    rebuildTrophy,
+    setFreeCamera(on) {
+      freeCamera = on;
+    },
+  };
+}
