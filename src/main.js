@@ -1,7 +1,7 @@
 import GUI from 'lil-gui';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Output, Mp4OutputFormat, BufferTarget, CanvasSource, Quality, getFirstEncodableVideoCodec } from 'mediabunny';
-import { PRESETS, defaultShot, sampleShot } from './shots.js';
+import { PRESETS, defaultShot, sampleShot, endLook } from './shots.js';
 import { createTeaser, settings, TROPHY_CM } from './scene.js';
 import { aiShot, detectEngine, describeChanges } from './ai-shot.js';
 import { createClipLibrary } from './clip-library.js';
@@ -14,9 +14,15 @@ const stage = $('stage');
 const bare = params.get('ui') === '0';
 if (bare) document.body.classList.add('bare');
 
-// ---- state (kept in the browser between sessions) -------------------------
+// ---- state: the project file -------------------------------------------------
+// Shots, look settings, the clip list and the text live in project.json at
+// the repo root, read and written through the dev server (vite.config.js),
+// so they can also be edited outside the browser; the tool reloads when the
+// file changes. Without the dev server (a static build), the browser keeps
+// them instead. The browser copy is also the fallback if the file is gone.
 const SHOTS_KEY = 'gg-s5-shots';
 const SETTINGS_KEY = 'gg-s5-settings';
+const CLIPS_KEY = 'gg-s5-clips';
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const load = (key) => {
   try {
@@ -25,20 +31,66 @@ const load = (key) => {
     return null;
   }
 };
+/** project.json as text: { text } if there is one, { missing } if not, null without the dev server. */
+async function fetchProject() {
+  try {
+    const r = await fetch('/__project', { cache: 'no-store' });
+    if (r.status === 404) return { missing: true };
+    if (r.ok && (r.headers.get('content-type') ?? '').includes('json')) return { text: await r.text() };
+  } catch {
+    /* no dev server */
+  }
+  return null;
+}
 // Headless renders always use the presets, so they don't depend on what's saved.
-let shots = (!bare && load(SHOTS_KEY)) || clone(PRESETS);
+const fromServer = bare ? null : await fetchProject();
+let fileData = null;
+let fileError = null;
+try {
+  fileData = fromServer?.text ? JSON.parse(fromServer.text) : null;
+} catch (err) {
+  fileError = err.message;
+}
+let shots = bare ? clone(PRESETS) : (fileData?.shots ?? load(SHOTS_KEY) ?? clone(PRESETS));
 shots = shots.map((s) => defaultShot(s)); // fills fields added since it was saved
 const SETTINGS_DEFAULT = clone(settings); // for double-click reset in the panel
-if (!bare) Object.assign(settings, load(SETTINGS_KEY) ?? {});
+if (!bare) Object.assign(settings, fileData?.settings ?? load(SETTINGS_KEY) ?? {});
+const initialClips = bare ? null : (fileData?.clips ?? load(CLIPS_KEY));
 let current = 0;
 let t = 0;
 let playing = false;
 let exporting = false;
 let quality = 0.75;
-const save = () => {
+let library = null; // the clip list panel, set up below
+
+// What's in project.json now, as written by us or last read from disk.
+let fileText = fromServer?.text ?? null;
+// Don't overwrite a file that didn't parse (fix it, and the tool reloads).
+let fileWritable = Boolean(fromServer) && !fileError;
+const projectText = () =>
+  JSON.stringify({ version: 1, shots, settings, clips: library?.list ?? initialClips ?? [] }, null, 2) + '\n';
+let writeTimer = null;
+function writeProject() {
+  if (!fileWritable) return;
+  clearTimeout(writeTimer);
+  writeTimer = setTimeout(async () => {
+    const text = projectText();
+    if (text === fileText) return;
+    fileText = text;
+    const r = await fetch('/__project', { method: 'PUT', body: text }).catch(() => null);
+    if (!r?.ok) status(`Could not save project.json${r ? `: ${await r.text()}` : ''}.`);
+  }, 250);
+}
+function saveLocal() {
   if (bare) return;
   localStorage.setItem(SHOTS_KEY, JSON.stringify(shots));
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  if (library) localStorage.setItem(CLIPS_KEY, JSON.stringify(library.list));
+}
+const save = () => {
+  if (bare) return;
+  saveLocal();
+  writeProject();
 };
 const shot = () => shots[current];
 
@@ -127,7 +179,8 @@ function goTo(which) {
 const listJoin = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
 const lockLabel = (id) => {
   const m = id.match(/^(pos|look)(\d)$/);
-  return m ? `${m[1] === 'pos' ? 'camera' : 'target'} ${'xyz'[+m[2]]}` : id === 'fov' ? 'lens' : id;
+  if (m) return `${m[1] === 'pos' ? 'camera' : 'target'} ${'xyz'[+m[2]]}`;
+  return { fov: 'lens', follow: 'target follows camera' }[id] ?? id;
 };
 
 // Where the free camera is, relative to the shot's start and end: a badge
@@ -189,7 +242,7 @@ function renderList() {
     li.className = [i === current && 'on', s.aiNew && 'new'].filter(Boolean).join(' ');
     li.innerHTML = `<span class="n">${String(i + 1).padStart(2, '0')}</span><span class="name"><span class="tag">NEW</span><span></span></span><span class="d">${s.duration}s</span>`;
     li.querySelector('.name span:last-child').textContent = s.name;
-    if (s.aiNew) li.title = 'Added by AI Director; click to open';
+    if (s.aiNew) li.title = 'New or changed (by the AI Director or in project.json); click to open';
     li.onclick = () => select(i);
     list.append(li);
   });
@@ -242,7 +295,7 @@ function move(d) {
 }
 $('savejson').onclick = () =>
   download(
-    new Blob([JSON.stringify({ shots, settings }, null, 2)], { type: 'application/json' }),
+    new Blob([projectText()], { type: 'application/json' }),
     'gg-s5-shots.json',
   );
 $('loadjson').onclick = () => $('file').click();
@@ -252,6 +305,7 @@ $('file').onchange = async (e) => {
   const data = JSON.parse(await f.text());
   shots = (data.shots ?? data).map((s) => defaultShot(s));
   if (data.settings) Object.assign(settings, data.settings);
+  if (data.clips) library.setList(data.clips);
   teaser.rebuildTrophy();
   save();
   select(0);
@@ -318,8 +372,7 @@ function explain(err) {
   const m = err.message ?? String(err);
   if (/valid JSON|garbage/.test(m))
     return "The model's answer couldn't be read. Try again, or rephrase the description.";
-  if (/WebGPU/.test(m)) return m;
-  if (/worker failed/.test(m)) return 'The AI could not start. Reload the page and try again.';
+  if (/needs Chrome/.test(m)) return m;
   if (/quota|storage|space/i.test(m)) return 'Not enough disk space to store the model.';
   if (/network|fetch|Failed to load/i.test(m)) return 'The model could not be downloaded. Check the connection and try again.';
   return 'Something went wrong running the model. Try again.';
@@ -338,18 +391,14 @@ const aiReady = detectEngine().then((e) => {
     }
     return;
   }
-  $('ai-engine').textContent = e?.gpu ? 'Gemma 3 1B' : '';
-  $('ai-engine').title = 'A small open AI model, running in this browser on your GPU';
+  // Not Chrome (or Chrome without its model): the box stays for reference,
+  // but can't run. For bigger changes, ask Claude in a chat instead.
+  $('ai-engine').textContent = '';
   note.hidden = false;
-  if (e?.gpu) {
-    note.textContent =
-      'Works best in Chrome 148+, which has a stronger model built in. Here a smaller one runs on your GPU (860 MB download, once).';
-  } else {
-    note.classList.add('blocked');
-    note.textContent =
-      "This browser can't run the AI: it needs Chrome 148+ (best), or a browser with WebGPU (in Firefox, check about:support → WebGPU).";
-    aiButtons(false);
-  }
+  note.classList.add('blocked');
+  note.textContent =
+    "Needs Chrome 148+, which has a small AI model built in. In other browsers, ask Claude in a chat to make or change shots (the make-shots skill in this repo).";
+  aiButtons(false);
 });
 
 async function runAi(mode, text = $('ai-text').value.trim()) {
@@ -407,6 +456,8 @@ async function runAi(mode, text = $('ai-text').value.trim()) {
         return;
       }
       aiUndo = { changed: result, before: shots[current] };
+      // A camera the AI moved is its own: don't keep forcing its end target.
+      if (result.locks?.follow && JSON.stringify(result.to) !== JSON.stringify(shot().to)) delete result.locks.follow;
       shots[current] = result;
       save();
       select(current);
@@ -535,13 +586,44 @@ lookGui.onOpenClose((g) => {
   saveUi();
 });
 // The clip library sits between the shot and the look panels.
-const library = createClipLibrary({ container: $('panel'), before: lookGui.domElement, teaser, status, persist: !bare });
+library = createClipLibrary({ container: $('panel'), before: lookGui.domElement, teaser, status, initial: initialClips, onSave: save });
 if (!(uiState.open.clips ?? true)) library.gui.close();
 library.gui.onOpenClose((g) => {
   if (g !== library.gui) return;
   uiState.open.clips = !g._closed;
   saveUi();
 });
+// Collapse all: closes every panel and folder (saved like any other folder).
+// With everything closed it expands the panels and their top folders.
+const topPanels = () => [shotGui, library.gui, lookGui];
+function updateCollapseAll() {
+  const anyOpen = topPanels().some((g) => !g._closed);
+  const btn = $('collapse-all');
+  btn.textContent = anyOpen ? 'Collapse all' : 'Expand all';
+  btn.title = anyOpen ? 'Close every panel and folder on this side.' : 'Open the panels and their main folders.';
+}
+$('collapse-all').onclick = () => {
+  const anyOpen = topPanels().some((g) => !g._closed);
+  for (const g of topPanels()) {
+    if (anyOpen) {
+      g.foldersRecursive().forEach((f) => f.close());
+      g.close();
+    } else {
+      g.open();
+      g.folders.forEach((f) => f.open());
+    }
+  }
+  updateCollapseAll();
+};
+// (lil-gui keeps one handler per panel: keep the one that saves its state.)
+for (const g of topPanels()) {
+  const saveState = g._onOpenClose;
+  g.onOpenClose((changed) => {
+    saveState?.call(g, changed);
+    updateCollapseAll();
+  });
+}
+updateCollapseAll();
 // The free camera and Set / View buttons live in the shot's Camera folder,
 // which is rebuilt with the shot: keep the one element and move it in.
 const camTools = $('camtools');
@@ -584,6 +666,9 @@ function pairRow(parent, s, { label, key, index, min, max, step, reset, help, he
   const inputs = [...el.querySelectorAll('.pair-num')];
   const lockBtn = el.querySelector('.pair-lock');
   const locked = () => !!s.locks?.[id];
+  // While the target follows the camera, the target's end is worked out
+  // from the camera's move: shown, but not editable or lockable.
+  const derived = () => key === 'look' && !!s.locks?.follow;
   const clamp = (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
   const update = () => {
     for (const inp of inputs) if (document.activeElement !== inp) inp.value = ends[inp.dataset.end].get().toFixed(decimals);
@@ -593,8 +678,17 @@ function pairRow(parent, s, { label, key, index, min, max, step, reset, help, he
     lockBtn.title = on ? 'Locked: start and end stay the same. Click to unlock.' : 'Click to lock: the end becomes the same as the start, and they stay in sync.';
     lockBtn.setAttribute('aria-pressed', on);
     el.classList.toggle('locked', on);
+    const d = derived();
+    el.classList.toggle('derived', d);
+    inputs[1].disabled = d;
+    lockBtn.disabled = d;
+    if (d) lockBtn.title = 'The target follows the camera (lock above), so its end is worked out from the camera\'s move.';
   };
   const changed = () => {
+    if (s.locks?.follow) {
+      s.to.look = endLook(s);
+      pairRows.forEach((r) => r.update());
+    }
     save();
     renderList();
     updateCamBadge();
@@ -676,6 +770,44 @@ function pairRow(parent, s, { label, key, index, min, max, step, reset, help, he
   return row;
 }
 
+/**
+ * The "target follows camera" lock: the camera keeps the start's direction
+ * through the move instead of turning to a separate end target. Saved as
+ * locks.follow; Set start / Set end turn it off, like the other locks.
+ */
+function followRow(parent, s) {
+  const el = document.createElement('div');
+  el.className = 'pair follow';
+  el.title = 'Locked: the target moves with the camera, so the camera keeps the start\'s direction and doesn\'t swivel. The end target is worked out from the move.\nUnlocked: the camera turns from the start target to the end target.';
+  el.innerHTML = `<div class="pair-row"><div class="pair-name">target follows camera</div><button class="pair-lock" type="button"></button></div>`;
+  const btn = el.querySelector('.pair-lock');
+  const update = () => {
+    const on = !!s.locks?.follow;
+    btn.innerHTML = LOCK_SVG(on);
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', on);
+    btn.setAttribute('aria-label', 'Target follows camera');
+    el.classList.toggle('locked', on);
+  };
+  btn.onclick = () => {
+    const on = !s.locks?.follow;
+    s.locks = { ...s.locks, follow: on };
+    if (on) {
+      // Per-axis target locks would fight the follow lock.
+      for (const i of [0, 1, 2]) delete s.locks[`look${i}`];
+      s.to.look = endLook(s);
+    }
+    save();
+    renderList();
+    pairRows.forEach((r) => r.update());
+    updateCamBadge();
+    status(on ? 'The target follows the camera: no swivel.' : 'The camera turns from the start target to the end target again.');
+  };
+  parent.$children.append(el);
+  update();
+  pairRows.push({ el, update, differs: () => false, flash() {} });
+}
+
 let shotControls = [];
 let pairRows = [];
 function buildShotGui() {
@@ -701,6 +833,7 @@ function buildShotGui() {
   add(cam, s, 'ease', [['linear', 'inOut', 'out', 'in']], 'camera ease', 'How the camera moves from start to end: linear = constant speed, inOut = smooth start and stop, out = fast then slowing, in = slow then speeding up.');
   pairRow(cam, s, { label: 'lens (°)', key: 'fov', min: 8, max: 90, step: 1, reset: 32, header: true,
     help: 'Field of view at the start and end: 18 = long lens, 32 = normal, 45 = wide. Different = a zoom.' });
+  followRow(cam, s);
   decorate(cam.add(freeCam, 'fov', 8, 90, 1).name('free cam lens').onChange(() => updateCamBadge()), 'Field of view of the free camera; Set start / Set end copy it into the shot.', 32);
 
   const light = folder(shotGui, 'Light');
@@ -805,6 +938,52 @@ lookGui.onChange(save);
 
 renderList();
 buildShotGui();
+
+// ---- the project file, continued ----------------------------------------------
+// First run with the dev server: create project.json from what the browser had.
+if (fromServer?.missing) {
+  fileWritable = true;
+  writeProject();
+}
+if (fileError) status(`project.json has an error (${fileError}). Using the browser's copy until it's fixed.`);
+
+/** Take in a project read from disk (it was edited outside the tool). */
+function applyProject(data) {
+  const thickness = `${settings.wreathMm}/${settings.baseMm}`;
+  if (Array.isArray(data.shots) && data.shots.length) {
+    // Tag the shots that are new or changed, like the AI Director's.
+    const key = (s) => JSON.stringify({ ...s, aiNew: undefined });
+    const before = new Set(shots.map(key));
+    shots = data.shots.map((s) => defaultShot(s));
+    for (const s of shots) if (!before.has(key(s))) s.aiNew = true;
+  }
+  if (data.settings && typeof data.settings === 'object') Object.assign(settings, data.settings);
+  if (data.clips) library.setList(data.clips);
+  if (`${settings.wreathMm}/${settings.baseMm}` !== thickness) teaser.rebuildTrophy();
+  window.teaser.shots = shots;
+  current = Math.min(current, shots.length - 1);
+  t = Math.min(t, shot().duration);
+  saveLocal();
+  renderList();
+  buildShotGui();
+  refreshGui();
+}
+import.meta.hot?.on('project:changed', async () => {
+  const r = await fetchProject();
+  if (!r?.text || r.text === fileText) return; // our own save, or no change
+  let data;
+  try {
+    data = JSON.parse(r.text);
+  } catch (err) {
+    fileWritable = false;
+    status(`project.json has an error (${err.message}). Fix it and the tool reloads it.`);
+    return;
+  }
+  fileText = r.text;
+  fileWritable = true;
+  applyProject(data);
+  status('Reloaded project.json: it changed on disk.');
+});
 
 // ---- loop ----------------------------------------------------------------
 async function draw() {

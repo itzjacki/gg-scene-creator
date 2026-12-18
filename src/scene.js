@@ -294,8 +294,21 @@ function buildDust() {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  // Round, soft-edged specks (plain points are squares, which showed up
+  // as blocks in the reflections).
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g2 = c.getContext('2d');
+  const grad = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g2.fillStyle = grad;
+  g2.fillRect(0, 0, 64, 64);
+  const SIZE = 0.016;
   const mat = new THREE.PointsMaterial({
-    size: 0.012,
+    map: new THREE.CanvasTexture(c),
+    size: SIZE,
     color: 0xff9aa6,
     transparent: true,
     opacity: 0.6,
@@ -304,6 +317,15 @@ function buildDust() {
   });
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
+  // three.js sizes points for the main canvas's height, even when drawing
+  // into a reflection (a 1024 px cube face, the floor mirror): there the
+  // specks came out several times too big. Scale them to what's drawn into.
+  const buf = new THREE.Vector2();
+  points.onBeforeRender = (renderer) => {
+    const target = renderer.getRenderTarget();
+    const full = renderer.getDrawingBufferSize(buf).y;
+    mat.size = target ? (SIZE * target.height) / full : SIZE;
+  };
   return {
     points,
     update(t) {
@@ -338,6 +360,7 @@ function buildReveal() {
     }),
   );
   mesh.position.set(0, 0.5, 1.9);
+  mesh.renderOrder = 2; // on top, after the glow
   const GLYPHS = '0123456789ÅÆØ.–';
   let last = '';
   return {
@@ -443,7 +466,8 @@ export async function createTeaser(canvas) {
   const { trophy, material, plinthMaterial, engraving, rebuild: rebuildTrophy } = buildTrophy();
 
   scene.add(trophy);
-  const cubeRT = new THREE.WebGLCubeRenderTarget(256, {
+  // 1024 px a side: sharp reflections (dust included) over speed.
+  const cubeRT = new THREE.WebGLCubeRenderTarget(1024, {
     type: THREE.HalfFloatType,
   });
   const cubeCam = new THREE.CubeCamera(0.1, 50, cubeRT);
@@ -474,6 +498,11 @@ export async function createTeaser(canvas) {
   );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
+  // See-through things are drawn farthest first, by their centre point. The
+  // floor's centre and the glow's swap places as the camera moves, and when
+  // the floor came last it painted over the glow (which doesn't block what's
+  // behind it): the backlight popped out. Draw the floor first, always.
+  floor.renderOrder = -1;
   scene.add(floor);
 
   // Lights.
@@ -513,6 +542,7 @@ export async function createTeaser(canvas) {
     }),
   );
   glow.layers.set(CAMERA_ONLY);
+  glow.renderOrder = 1; // after the floor and other see-through parts (see the floor)
   camera.layers.enable(CAMERA_ONLY);
   scene.add(glow);
 
@@ -633,6 +663,9 @@ export async function createTeaser(canvas) {
     renderer.setSize(w, h, false);
     composer.setPixelRatio(pixelRatio);
     composer.setSize(w, h);
+    // The floor mirror at the full render size, so its reflection (dust
+    // included) is as sharp as the frame.
+    mirror.getRenderTarget().setSize(Math.round(w * pixelRatio), Math.round(h * pixelRatio));
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     grade.uniforms.aspect.value = w / h;

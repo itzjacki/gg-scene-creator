@@ -181,11 +181,15 @@ export function parseExplicit(input) {
     [/\bpush(?:es|ing)?(?: in| up| towards?| into| closer)?\b|\bdolly in\b|\bcreep(?:s|ing)? (?:in|up|closer)\b|\bmove(?:s)? in\b|\bzoom(?:s)? in\b/, 'push in'],
     [/\bpull(?:s|ing)? (?:out|back|away)\b|\bdolly (?:out|back)\b|\bback(?:s|ing)? away\b|\bzoom(?:s)? out\b/, 'pull out'],
     [/\borbit(?:s|ing)? (?:to the )?left\b|\bcircle(?:s)? left\b/, 'orbit left'],
-    [/\borbit(?:s|ing)?\b|\bcircl(?:e|es|ing)\b|\barc(?:s|ing)?\b/, 'orbit right'],
+    [/\borbit(?:s|ing)? (?:to the )?right\b|\bcircle(?:s)? right\b/, 'orbit right'],
+    // No direction given: 'orbit' / 'slide', settled in applyExplicit (the
+    // model's direction if it chose one, else right).
+    [/\borbit(?:s|ing)?\b|\bcircl(?:e|es|ing)\b|\barc(?:s|ing)?\b/, 'orbit'],
     [/\bcrane(?:s)? up\b|\bboom(?:s)? up\b|\brise(?:s)?\b|\brising\b|\bpedestal up\b/, 'crane up'],
     [/\bcrane(?:s)? down\b|\bboom(?:s)? down\b|\bdescend(?:s|ing)?\b|\bpedestal down\b/, 'crane down'],
     [/\bslide(?:s)? left\b|\btruck(?:s)? left\b|\btrack(?:s)? left\b/, 'slide left'],
-    [/\bslide(?:s)?(?: right)?\b|\btruck(?:s)? right\b|\btrack(?:s)? right\b/, 'slide right'],
+    [/\bslide(?:s)? right\b|\btruck(?:s)? right\b|\btrack(?:s)? right\b/, 'slide right'],
+    [/\bslide(?:s)?\b/, 'slide'],
     [/\btilt(?:s)? up\b/, 'tilt up'],
     [/\btilt(?:s)? down\b/, 'tilt down'],
   ]);
@@ -213,6 +217,10 @@ export function applyExplicit(answer, text, { edit = false } = {}) {
   const { camera, ...rest } = ex;
   if (camera && edit && !/\b(?:on|at|to|onto|towards?|frame|framing|look(?:s|ing)? at|point(?:ed|ing)? at|focus on) the (?:whole |full |entire )?(?:wreath|laurel|controller|gamepad|pad|base|plinth|pedestal|trophy|date)\b/.test(text.toLowerCase()))
     delete camera.subject;
+  if (camera?.move === 'orbit' || camera?.move === 'slide') {
+    const said = answer.camera?.move ?? '';
+    camera.move = said.startsWith(camera.move) ? said : `${camera.move} right`;
+  }
   const a = { ...answer, ...rest };
   if (camera && Object.keys(camera).length) a.camera = { ...(answer.camera ?? {}), ...camera, keep: false };
   return a;

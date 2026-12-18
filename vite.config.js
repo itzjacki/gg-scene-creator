@@ -91,17 +91,65 @@ function clipLibrary() {
   };
 }
 
+// The project (shots, look settings, clip list, text) lives in project.json,
+// so it can be edited outside the browser too (by hand, or by Claude: see
+// .claude/skills/make-shots). The tool reads it (GET /__project), saves it
+// (PUT /__project), and is told when it changes on disk ('project:changed').
+const PROJECT = path.resolve('project.json');
+
+function projectFile() {
+  const handle = async (req, res, next) => {
+    if (new URL(req.url, 'http://x').pathname !== '/__project') return next();
+    try {
+      if (req.method === 'GET') {
+        if (!fs.existsSync(PROJECT)) {
+          res.statusCode = 404;
+          return res.end();
+        }
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.end(fs.readFileSync(PROJECT));
+      }
+      if (req.method === 'PUT') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        JSON.parse(body); // never write a broken file
+        // Write to a temp file and rename, so a reader never sees half a file.
+        fs.writeFileSync(`${PROJECT}.tmp`, body);
+        fs.renameSync(`${PROJECT}.tmp`, PROJECT);
+        res.statusCode = 204;
+        return res.end();
+      }
+      res.statusCode = 405;
+      res.end();
+    } catch (err) {
+      res.statusCode = 400;
+      res.end(String(err.message ?? err));
+    }
+  };
+  return {
+    name: 'project-file',
+    configureServer(server) {
+      server.middlewares.use(handle);
+      server.watcher.add(PROJECT);
+      const changed = (file) => {
+        if (path.resolve(file) === PROJECT) server.ws.send({ type: 'custom', event: 'project:changed' });
+      };
+      server.watcher.on('change', changed);
+      server.watcher.on('add', changed);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(handle);
+    },
+  };
+}
+
 export default defineConfig({
   build: { target: 'es2022' },
   server: {
     open: true,
     // Adding a clip writes into public/: don't reload the page for it.
-    watch: { ignored: ['**/public/clips/**'] },
+    watch: { ignored: ['**/public/clips/**', '**/project.json.tmp'] },
   },
-  plugins: [clipLibrary()],
-  // transformers.js (the AI shot worker) loads its own WebAssembly files and
-  // is only imported from a worker: serve it as is, not pre-bundled, or the
-  // first use in dev fails with a 504 "outdated optimize dep".
-  optimizeDeps: { exclude: ['@huggingface/transformers'] },
-  worker: { format: 'es' },
+  plugins: [clipLibrary(), projectFile()],
 });

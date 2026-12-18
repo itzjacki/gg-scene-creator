@@ -26,3 +26,6 @@ npm-debug.log*
 # env
 .env
 .env.*
+
+# the project file is written via a temp file
+project.json.tmp

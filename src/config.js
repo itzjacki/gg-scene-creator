@@ -1,6 +1,6 @@
 /*
  * Project-wide settings. The shots themselves are in src/shots.js (presets)
- * and in the tool (your edits, kept in the browser).
+ * and in project.json (your edits; see README.md).
  */
 
 /**

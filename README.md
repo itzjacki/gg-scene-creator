@@ -5,6 +5,9 @@ dark room, red backlight, video walls around it and reflected in it, and the
 date reveal. You build shots, preview them and export each as an MP4 to cut
 in your editor. No Blender.
 
+The shot list is a set of scenes to cut from, not a shot-for-shot version
+of any one video: its order and durations don't have to match the edit.
+
 ## Run
 
 ```
@@ -14,11 +17,34 @@ npm run dev
 
 Use Chrome or Edge: export needs WebCodecs.
 
+## Where your work is kept
+
+Your shots, the Look settings, the clip list and the text are saved in
+**`project.json`** at the repo root, after every change. The first time the
+tool runs it creates the file from what your browser had saved. If the file
+changes on disk (edited by hand, or by Claude), the open tool reloads it
+within a second and tags the shots that changed with NEW. If the file has
+a JSON error, the tool says so and keeps working from the browser's copy
+until it's fixed. `node scripts/check-project.mjs` checks the file and
+prints the shots as a timeline.
+
+The browser keeps a copy too, which a static build (no dev server) uses.
+
+## Making shots with Claude
+
+For bigger jobs than the AI Director handles (a sequence of shots, precise
+camera work, "make the second half more energetic"), ask Claude in a chat
+in this repo. The `make-shots` skill (`.claude/skills/make-shots/`) tells it
+how `project.json` works, the trophy's dimensions, how to place and frame
+the camera, and the teaser's style. It edits the file, checks it, and can
+look at the result in the browser; the open tool shows the changes right
+away. No API key or setup needed.
+
 ## Making shots
 
 - **Shot list** (left): pick a shot. New / Duplicate / ↑↓ / Delete. Your
-  shots are kept in the browser automatically; **Save JSON** / **Load JSON**
-  to back them up or move them between machines, **Presets** to start over
+  shots are saved in `project.json` automatically; **Save JSON** / **Load
+  JSON** to keep a copy or load one, **Presets** to start over
   from the built-in ones (`src/shots.js`).
 - **A shot is a camera move**: from a start view to an end view over its
   duration, with an ease. To set one up:
@@ -48,12 +74,16 @@ Use Chrome or Edge: export needs WebCodecs.
   name to reset it. Controls that do nothing right now are hidden (sweep
   from/to while the sweep light is off, rack times unless focus is rack,
   type time unless the text types out). Folders stay open or closed as you
-  left them, across shots and reloads.
+  left them, across shots and reloads; **Collapse all** (top of the panel)
+  closes every panel and folder, and **Expand all** opens them again.
   Values with a start and an end (the lens, and camera / target x, y, z
   under Camera → Position numbers) sit side by side on one row. The padlock between
   them locks the pair: the end takes the start's value and the two stay in
-  sync. **Set start / Set end** take the whole view, so they turn the
-  shot's locks off (and say which). Drag a number sideways to scrub
+  sync. **target follows camera** (under the lens) locks the target to the
+  camera: the camera keeps the start's direction through the move instead
+  of turning, and the target's end is worked out from the camera's move
+  (shown dimmed). **Set start / Set end** take the whole view, so they turn
+  the shot's locks off (and say which). Drag a number sideways to scrub
   (Shift = finer), or click it to type; arrow keys step (Shift = ×10).
 - **Clips · all shots** (below the shot panel): which video each numbered
   clip plays and its in point. See "Bringing in real video" below.
@@ -94,16 +124,13 @@ with a timer and **Stop**; when something fails it says why, with
 **Try again** and the technical details folded away. Cmd/Ctrl+Enter = New
 shot.
 
-It runs on your machine, nothing is sent anywhere:
-
-- **Chrome 148+**: Chrome's built-in model (Gemini Nano). Chrome downloads
-  it the first time (needs ~22 GB free disk, a GPU with >4 GB or 16 GB RAM).
-- **Firefox and others**: a small open model (Gemma 3 1B Instruct via
-  transformers.js, in a worker so the preview keeps running). Needs WebGPU
-  (Firefox: `about:support` → WebGPU). The first use downloads about
-  860 MB, then it's cached; after that a shot takes a few seconds. Weaker
-  than Chrome's model and it can't be forced into the exact format, so now
-  and then a request fails: run it again.
+It needs **Chrome 148+** and uses Chrome's built-in model (Gemini Nano),
+on your machine: nothing is sent anywhere. Chrome downloads the model the
+first time (needs ~22 GB free disk, a GPU with >4 GB or 16 GB RAM). Its
+answers are held to the shot's schema, so they always come back in the
+right shape. In other browsers the box is switched off; use Claude in a
+chat instead (above). It's a small model: good for quick shots and
+tweaks, not for planning a sequence.
 
 **What you state is taken literally.** `src/ai-parse.js` reads plain facts
 from the request in code and they override the model: durations ("4
@@ -128,7 +155,8 @@ Tests: `node scripts/test-ai-parse.mjs`.
 
 The camera is picked in words and `solveCamera` in `src/ai-shot.js` turns
 them into positions, so the result is a starting point to refine with Set
-start / Set end. Write in English; the models handle it best.
+start / Set end. A bare "orbit" or "slide" keeps the direction the model
+chose. Write in English; the model handles it best.
 
 Keys: Space play/pause, ←/→ 1 s, Shift+←/→ one frame, ↑/↓ previous/next shot.
 
@@ -178,8 +206,8 @@ file or a placeholder:
    in point. **+ Clip** / **×** add and remove clips (up to 12).
 3. In a shot, **use clips** under Room limits it to some of them.
 
-The list is kept in the browser; `CLIPS` in `src/config.js` is only the
-starting point. Adding and listing files goes through a small endpoint in
+The list is saved in `project.json`; `CLIPS` in `src/config.js` is only
+the starting point. Adding and listing files goes through a small endpoint in
 `vite.config.js`, so it needs `npm run dev` (restart it once after
 updating, since the endpoint is new). If a file can't be played, its clip
 shows the placeholder and the panel says why.
@@ -212,9 +240,13 @@ text (a placeholder). Long lines shrink to fit.
   exports' per-clip audio tracks.
 - `src/config.js`: the starting clip list and text.
 - `src/main.js`: the tool's UI and the MP4 export.
-- `src/ai-shot.js`: the AI Director box (schema, prompt, both engines, camera
-  words → positions); `src/ai-parse.js` reads stated values from the
-  request; `src/ai-worker.js` runs the transformers.js model.
+- `src/ai-shot.js`: the AI Director box (schema, prompt, Chrome's model,
+  camera words → positions); `src/ai-parse.js` reads stated values from
+  the request.
+- `project.json`: your shots, settings, clip list and text (see "Where your
+  work is kept"); `vite.config.js` serves and watches it, and the clips.
+- `scripts/check-project.mjs`: checks `project.json`, prints the timeline.
+- `.claude/skills/make-shots/`: the skill Claude uses to make shots.
 - `scripts/render-frames.mjs`: headless PNG renders of a preset (needs
   Playwright); the Export button is the normal way.
 

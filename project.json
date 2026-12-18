@@ -1,0 +1,868 @@
+{
+  "version": 1,
+  "shots": [
+    {
+      "name": "Intro 1",
+      "duration": 7,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          -1.06,
+          1.82,
+          -0.44
+        ],
+        "look": [
+          -0.91,
+          1.75,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          -0.62,
+          1.82,
+          -0.44
+        ],
+        "look": [
+          -0.47,
+          1.75,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 0,
+      "rim": 0,
+      "glow": 0.15,
+      "sweep": 0.65,
+      "sweepFrom": -2.8,
+      "sweepTo": -1.5,
+      "clips": 0,
+      "reflections": 0,
+      "aperture": 8,
+      "bloom": 1.2,
+      "dust": 0.6,
+      "cutEvery": 0,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": false,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "locks": {
+        "follow": true,
+        "fov": false,
+        "pos2": true,
+        "pos1": true
+      }
+    },
+    {
+      "name": "Intro 2",
+      "duration": 7,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          -1.08,
+          0.92,
+          0.33
+        ],
+        "look": [
+          -0.9,
+          0.98,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          -1.02,
+          1.46,
+          0.33
+        ],
+        "look": [
+          -0.84,
+          1.52,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 0,
+      "rim": 0.05,
+      "glow": 0.15,
+      "sweep": 0,
+      "sweepFrom": -3,
+      "sweepTo": -0.5,
+      "clips": 0,
+      "reflections": 0,
+      "aperture": 8,
+      "bloom": 1.2,
+      "dust": 0.6,
+      "cutEvery": 0,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": false,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "locks": {
+        "pos2": true
+      }
+    },
+    {
+      "name": "Intro 3",
+      "duration": 7,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          1,
+          1.5,
+          0
+        ],
+        "look": [
+          0.5,
+          1.1,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          0.1,
+          2.5,
+          -0.1
+        ],
+        "look": [
+          0,
+          1.7,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 0.25,
+      "rim": 0,
+      "glow": 0.15,
+      "sweep": 0,
+      "sweepFrom": -3,
+      "sweepTo": -0.5,
+      "clips": 0,
+      "reflections": 0,
+      "aperture": 8,
+      "bloom": 1.2,
+      "dust": 0.6,
+      "cutEvery": 0,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "locks": {
+        "follow": false
+      }
+    },
+    {
+      "name": "Intro 4",
+      "duration": 8,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          0.658,
+          1.38,
+          -0.725
+        ],
+        "look": [
+          0.32,
+          1.26,
+          0
+        ],
+        "fov": 28
+      },
+      "to": {
+        "pos": [
+          0.975,
+          1.32,
+          -0.459
+        ],
+        "look": [
+          0.32,
+          1.26,
+          0
+        ],
+        "fov": 28
+      },
+      "key": 0,
+      "rim": 0,
+      "glow": 0.12,
+      "sweep": 0.6,
+      "sweepFrom": 2.8,
+      "sweepTo": 1.2,
+      "clips": 0,
+      "reflections": 0,
+      "aperture": 8,
+      "bloom": 1.3,
+      "dust": 0.8,
+      "cutEvery": 0,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": false,
+      "reveal": "off",
+      "revealStart": 0.5
+    },
+    {
+      "name": "Intro 5: Silhouette",
+      "duration": 10,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          0,
+          1.22,
+          -1.2
+        ],
+        "look": [
+          0,
+          1.22,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          0,
+          1.22,
+          -2.89
+        ],
+        "look": [
+          0,
+          1.22,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 1.15,
+      "rim": 0,
+      "glow": 0.5,
+      "sweep": 1.75,
+      "sweepFrom": -2.2,
+      "sweepTo": -1.1,
+      "clips": 0,
+      "reflections": 0.2,
+      "aperture": 7,
+      "bloom": 0.8,
+      "dust": 0.3,
+      "cutEvery": 5,
+      "clipStart": 93.5,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "aiCamera": {
+        "subject": "controller",
+        "angle": "behind",
+        "height": "level",
+        "distance": "close-up",
+        "move": "push in",
+        "moveAmount": "medium"
+      }
+    },
+    {
+      "name": "Opening: crest against the glow",
+      "duration": 6,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          0.79,
+          1.62,
+          -0.66
+        ],
+        "look": [
+          0.55,
+          1.74,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          0.39,
+          1.78,
+          -0.66
+        ],
+        "look": [
+          0.15,
+          1.9,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 0,
+      "rim": 0.2,
+      "glow": 0.6,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0,
+      "reflections": 0.15,
+      "aperture": 5,
+      "bloom": 1.1,
+      "dust": 0.8,
+      "cutEvery": 0,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5
+    },
+    {
+      "name": "Rotate around wreath",
+      "duration": 7,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          1.02,
+          1.292,
+          -0.397
+        ],
+        "look": [
+          0.556,
+          1.272,
+          -0.034
+        ],
+        "fov": 29
+      },
+      "to": {
+        "pos": [
+          0.877,
+          1.723,
+          0.311
+        ],
+        "look": [
+          -0.147,
+          1.715,
+          -0.417
+        ],
+        "fov": 29
+      },
+      "key": 0,
+      "rim": 0.35,
+      "glow": 0,
+      "sweep": 1.4,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0,
+      "reflections": 0.525,
+      "aperture": 6,
+      "bloom": 0.9,
+      "dust": 0.5,
+      "cutEvery": 3,
+      "clipStart": 0,
+      "fadeIn": 1.5,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "locks": {
+        "pos0": false,
+        "look1": false,
+        "pos2": false,
+        "look2": false
+      }
+    },
+    {
+      "name": "Wreath Focus",
+      "duration": 5,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          -0.82,
+          1.62,
+          -0.85
+        ],
+        "look": [
+          -0.8,
+          1.62,
+          0
+        ],
+        "fov": 40
+      },
+      "to": {
+        "pos": [
+          0.8,
+          1.62,
+          -0.85
+        ],
+        "look": [
+          0.8,
+          1.62,
+          0
+        ],
+        "fov": 40
+      },
+      "key": 0.8,
+      "rim": 0,
+      "glow": 1.45,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0,
+      "reflections": 0,
+      "aperture": 0.7,
+      "bloom": 0.8,
+      "dust": 0.2,
+      "cutEvery": 0,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": false,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "aiCamera": {
+        "subject": "wreath",
+        "angle": "behind",
+        "height": "level",
+        "distance": "close-up",
+        "move": "slide left",
+        "moveAmount": "medium"
+      },
+      "locks": {
+        "pos2": true
+      }
+    },
+    {
+      "name": "Slow push, clips behind",
+      "duration": 10,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          0,
+          1.1,
+          3.4
+        ],
+        "look": [
+          0,
+          1.12,
+          0
+        ],
+        "fov": 34
+      },
+      "to": {
+        "pos": [
+          0,
+          1.15,
+          2.5
+        ],
+        "look": [
+          0,
+          1.15,
+          0
+        ],
+        "fov": 34
+      },
+      "key": 0.8,
+      "rim": 1.1,
+      "glow": 1,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0.4,
+      "reflections": 1.2,
+      "aperture": 4,
+      "bloom": 0.9,
+      "dust": 1,
+      "cutEvery": 2,
+      "clipStart": 22,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5
+    },
+    {
+      "name": "Plinth slide",
+      "duration": 15.5,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          1.1,
+          0.32,
+          1.25
+        ],
+        "look": [
+          0.2,
+          0.3,
+          0
+        ],
+        "fov": 32
+      },
+      "to": {
+        "pos": [
+          -1.1,
+          0.36,
+          1.25
+        ],
+        "look": [
+          -0.2,
+          0.32,
+          0
+        ],
+        "fov": 32
+      },
+      "key": 1,
+      "rim": 1.3,
+      "glow": 1,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0.8,
+      "reflections": 1.3,
+      "aperture": 1.2,
+      "bloom": 0.9,
+      "dust": 1,
+      "cutEvery": 2,
+      "clipStart": 40,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5
+    },
+    {
+      "name": "Wreath Pan",
+      "duration": 10,
+      "ease": "linear",
+      "from": {
+        "pos": [
+          1,
+          2,
+          0.5
+        ],
+        "look": [
+          1,
+          1.62,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          -1,
+          2,
+          0.5
+        ],
+        "look": [
+          -1,
+          2,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 0,
+      "rim": 0.75,
+      "glow": 0,
+      "sweep": 3,
+      "sweepFrom": -2.152,
+      "sweepTo": 1.752,
+      "clips": 0,
+      "reflections": 0.2,
+      "aperture": 7,
+      "bloom": 0.8,
+      "dust": 0.3,
+      "cutEvery": 5,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 3,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "aiCamera": {
+        "subject": "wreath",
+        "angle": "behind",
+        "height": "level",
+        "distance": "close-up",
+        "move": "push in",
+        "moveAmount": "medium"
+      }
+    },
+    {
+      "name": "Wreath Slide",
+      "duration": 12,
+      "ease": "inOut",
+      "from": {
+        "pos": [
+          -0.545,
+          1.62,
+          0.778
+        ],
+        "look": [
+          0,
+          1.62,
+          0
+        ],
+        "fov": 28
+      },
+      "to": {
+        "pos": [
+          -1.2,
+          1.62,
+          0.319
+        ],
+        "look": [
+          -0.655,
+          1.62,
+          -0.459
+        ],
+        "fov": 28
+      },
+      "key": 0.1,
+      "rim": 0.8,
+      "glow": 0.2,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0.01,
+      "reflections": 0.2,
+      "aperture": 3,
+      "bloom": 0.7,
+      "dust": 0.8,
+      "cutEvery": 5,
+      "clipStart": 0,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "look",
+      "rackStart": 1,
+      "rackEnd": 2.5,
+      "use": "",
+      "floor": true,
+      "reveal": "off",
+      "revealStart": 0.5,
+      "aiCamera": {
+        "subject": "wreath",
+        "angle": "front-left",
+        "height": "level",
+        "distance": "extreme close-up",
+        "move": "slide left",
+        "moveAmount": "medium"
+      }
+    },
+    {
+      "name": "Date reveal",
+      "duration": 10,
+      "ease": "out",
+      "from": {
+        "pos": [
+          0,
+          1.15,
+          5.6
+        ],
+        "look": [
+          0,
+          1,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          0,
+          1.05,
+          4.9
+        ],
+        "look": [
+          0,
+          0.98,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 1,
+      "rim": 1.3,
+      "glow": 1.4,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0.1,
+      "reflections": 0.4,
+      "aperture": 1.4,
+      "bloom": 0.9,
+      "dust": 1,
+      "cutEvery": 3,
+      "clipStart": 60,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "rack",
+      "rackStart": 3,
+      "rackEnd": 5,
+      "use": "",
+      "floor": true,
+      "reveal": "type",
+      "revealStart": 2.5
+    },
+    {
+      "name": "Date reveal (dark)",
+      "duration": 10,
+      "ease": "out",
+      "from": {
+        "pos": [
+          0,
+          1.15,
+          5.6
+        ],
+        "look": [
+          0,
+          1,
+          0
+        ],
+        "fov": 30
+      },
+      "to": {
+        "pos": [
+          0,
+          1.05,
+          4.9
+        ],
+        "look": [
+          0,
+          0.98,
+          0
+        ],
+        "fov": 30
+      },
+      "key": 0,
+      "rim": 0,
+      "glow": 2.6,
+      "sweep": 0,
+      "sweepFrom": -2.2,
+      "sweepTo": 2.2,
+      "clips": 0.1,
+      "reflections": 0.4,
+      "aperture": 1.4,
+      "bloom": 0.9,
+      "dust": 1,
+      "cutEvery": 3,
+      "clipStart": 60,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "flashes": "",
+      "focus": "rack",
+      "rackStart": 3,
+      "rackEnd": 5,
+      "use": "",
+      "floor": true,
+      "reveal": "type",
+      "revealStart": 2.5
+    }
+  ],
+  "settings": {
+    "exposure": 1,
+    "trophyColor": "#e8334a",
+    "metalness": 0.59,
+    "roughness": 0.29,
+    "envIntensity": 0.95,
+    "clips": 0.777,
+    "reflections": 1,
+    "aperture": 1,
+    "bloom": 0.159,
+    "vignette": 0.05,
+    "floorMirror": 0.259,
+    "softboxes": 1,
+    "dust": 1.032,
+    "showScreens": true,
+    "layout": "walls",
+    "wreathMm": 2.5,
+    "baseMm": 55,
+    "textMain": "13/02/2027–14/02/2027",
+    "textSub": "GAMERNES GAMER SESONG 5",
+    "grain": 0
+  },
+  "clips": [
+    {
+      "src": null,
+      "in": 0,
+      "look": "racing"
+    },
+    {
+      "src": null,
+      "in": 0,
+      "look": "shooter"
+    },
+    {
+      "src": null,
+      "in": 0,
+      "look": "topdown"
+    },
+    {
+      "src": null,
+      "in": 0,
+      "look": "fighter"
+    },
+    {
+      "src": null,
+      "in": 0,
+      "look": "platformer"
+    },
+    {
+      "src": null,
+      "in": 0,
+      "look": "strategy"
+    }
+  ]
+}

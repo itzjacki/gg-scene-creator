@@ -216,13 +216,23 @@ export const DATE_POINT = [0, 0.5, 1.9];
 const FLASH_DECAY = 0.35;
 
 /**
+ * The end target of a shot whose target follows the camera (locks.follow):
+ * the start target moved by as much as the camera moves, so the camera keeps
+ * its direction and doesn't swivel. Otherwise the shot's own end target.
+ */
+export function endLook(shot) {
+  if (!shot.locks?.follow) return shot.to.look;
+  return shot.from.look.map((v, i) => +(v + shot.to.pos[i] - shot.from.pos[i]).toFixed(4));
+}
+
+/**
  * Pure: the camera and values of `shot` at `t` seconds into it, so preview
  * and export give the same frame for the same t.
  */
 export function sampleShot(shot, t) {
   const k = (EASE[shot.ease] ?? EASE.linear)(clamp01(t / shot.duration));
   const pos = lerp3(shot.from.pos, shot.to.pos, k);
-  const look = lerp3(shot.from.look, shot.to.look, k);
+  const look = lerp3(shot.from.look, endLook(shot), k);
   const fov = lerp(shot.from.fov, shot.to.fov, k);
   let focus = look;
   if (shot.focus === 'date') focus = DATE_POINT;

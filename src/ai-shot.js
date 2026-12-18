@@ -1,14 +1,12 @@
 /*
  * "AI shot": describe a shot in words, get its dials filled in.
  *
- * Two engines, both on-device:
- *  - Chrome's built-in Prompt API (`LanguageModel`, Gemini Nano; stable on
- *    the web from Chrome 148). Structured output via `responseConstraint`.
- *  - Fallback for other browsers (Firefox): transformers.js running a small
- *    open model (Gemma 3 1B Instruct) in a worker, downloaded once into
- *    the browser cache, run on WebGPU. Weaker, and not schema-constrained:
- *    a format prompt, plus src/ai-parse.js reading what the request states
- *    outright (durations, flash times, camera words, mood), plus clamping.
+ * Chrome only: its built-in Prompt API (`LanguageModel`, Gemini Nano;
+ * stable on the web from Chrome 148), on this computer. The answer is held
+ * to a JSON schema (`responseConstraint`); src/ai-parse.js adds what the
+ * request states outright (durations, flash times, camera words), and
+ * everything is clamped. (For bigger jobs, ask Claude in a chat: see
+ * .claude/skills/make-shots.)
  *
  * Small models are bad at raw 3D coordinates, so the model picks the camera
  * in words (subject, angle, height, distance, move) and `solveCamera` turns
@@ -82,6 +80,7 @@ const FIELDS = {
   flashes: { type: 'string' },
   reveal: pick(['off', 'on', 'type']),
   revealStart: num,
+  floor: { type: 'boolean' },
 };
 export const AI_SCHEMA = {
   type: 'object',
@@ -118,29 +117,51 @@ const RANGES = {
 };
 
 // ---- the instructions ----------------------------------------------------
-// Kept short: Gemma (the transformers.js model) scores its whole 262k-word
-// vocabulary for every prompt token, and a ~2,300-token prompt broke its GPU
-// run. Aim for ~1,300 tokens including the examples.
 const one = (values) => values.join('|');
-const SYSTEM = `You set up shots for a 3D shot generator: a dark room, a thin red chrome esports trophy (a wreath around a game controller, on a base) in the middle, curved video walls of gameplay clips around it, reflected in the chrome. A date text can appear on the floor in front. Mood: restrained, dark, red.
+const SYSTEM = `You are the camera and lighting director for a 3D shot generator. The scene: a dark room; in the middle, a thin red chrome esports trophy (a laurel wreath around a game controller, standing on a stepped base); around it, curved video walls playing gameplay clips, which the chrome reflects. A line of text (the event date) can appear in front of the trophy. The film is a short teaser: restrained, dark, red, with a few hard beats.
 
-Answer with one JSON object, all keys, shaped like the examples. Fields:
-name: short shot name. duration: seconds 0.5-30. ease: ${one(['linear', 'inOut', 'out', 'in'])}.
-camera.subject: ${one(SUBJECTS)}. camera.angle (seen from the front): ${one(ANGLES)}. camera.height: ${one(HEIGHTS)}. camera.distance: ${one(DISTANCES)}. camera.move: ${one(MOVES)}. camera.moveAmount: ${one(AMOUNTS)}. camera.lensStart/lensEnd: field of view in degrees (18 long, 32 normal, 45 wide).
-key: front light 0-3 (0 silhouette, 1 normal). rim: red backlights 0-3. glow: red glow behind 0-3. sweep: moving spotlight 0-3 (0 off). sweepDirection: left to right|right to left.
-clips: video walls 0-2 (0 dark, 0.5 normal, 1 bright). reflections: clips in the chrome 0-3. cutEvery: seconds between clip changes (0 never).
-aperture: background blur 0-10 (0 sharp, 3 normal). focus: look|date|rack (rack: to the date from rackStart to rackEnd s). bloom 0-3, dust 0-3.
-fadeIn/fadeOut: seconds from/to black. flashes: light hits in seconds, e.g. "0, 1.5", "" for none. reveal: off|on|type (types out from revealStart s).
-Use what the request says; for the rest, choose values that fit the mood. When changing a given shot, answer with only the fields that change. Dark shots: key under 0.5, clips under 0.2. Energetic: short, fast cuts, flashes, bright clips.`;
+Answer with one JSON object holding every key, shaped like the examples.
 
-// Chrome enforces AI_SCHEMA; the transformers.js model can't, so it gets
-// this reminder (toShot still clamps and fills gaps).
-const STRICT_FORMAT = `
-Reply with the JSON object only: no markdown, no code fences, no explanation.`;
+Shot:
+- name: a short name for the shot list.
+- duration: seconds, 0.5-30. Openers and finales are long (7-10), energetic beats short (2-4).
+- ease: how the camera moves from start to end. ${one(['linear', 'inOut', 'out', 'in'])}. linear = constant creep (slow, tense moves); inOut = smooth start and stop (the normal choice); out = fast then settling (reveals, finales); in = slow then speeding up (build-ups).
+
+Camera (in words; the tool turns them into positions):
+- camera.subject: what the camera looks at. ${one(SUBJECTS)}. wreath = the top ring; controller = the middle; base = the plinth with its plaque; date = the text in front.
+- camera.angle: where the camera stands, seen from the front of the trophy. ${one(ANGLES)}. behind = looking at the trophy's back, against the glow (silhouettes).
+- camera.height: ${one(HEIGHTS)}. low = looking up (heroic), high = looking down (overview).
+- camera.distance: ${one(DISTANCES)}. extreme close-up = a detail fills the frame; close-up = the subject fills it; medium = the whole trophy with some room; wide = trophy and walls; extreme wide = the whole room.
+- camera.move: ${one(MOVES)}. push in / pull out = towards / away; orbit = circle around; crane = rise / sink; slide = move sideways; tilt = turn the view up / down.
+- camera.moveAmount: ${one(AMOUNTS)}.
+- camera.lensStart, camera.lensEnd: field of view in degrees. 18 = long lens (flat, compressed), 32 = normal, 45 = wide. Different start and end = a zoom.
+
+Light (0 = off, 1 = normal):
+- key: the white front light, 0-3. 0 = silhouette, 0.3 = dark and moody, 1 = clearly lit, 1.5+ = bright.
+- rim: the red backlights that outline the trophy, 0-3.
+- glow: the soft red glow behind the trophy, 0-3.
+- sweep: a spotlight that moves across during the shot, 0-3 (0 = none). sweepDirection: left to right|right to left.
+- flashes: light hits at these seconds, e.g. "0, 1.5"; "" = none. Only when asked for, or for hard beats.
+
+Room:
+- clips: brightness of the video walls, 0-2. 0 = dark, 0.1 = barely there, 0.5 = normal, 1 = bright.
+- reflections: the clips seen in the chrome, 0-3.
+- cutEvery: seconds between clip changes on the walls, 0-10 (0 = never). 3 = calm, 1 = lively, 0.5 = frantic.
+- floor: true = a dark, faintly mirrored floor; false = no floor, the trophy floats in a void of walls.
+
+Finish:
+- aperture: depth of field, 0-10. 0 = all sharp, 1.4 = gentle, 3 = normal, 6 = very soft background.
+- focus: look|date|rack. look = what the camera looks at; date = the text; rack = pull focus from the subject to the text between rackStart and rackEnd (seconds).
+- bloom: glow around highlights, 0-3 (0.9 normal). dust: dust in the light, 0-3 (1 normal).
+- fadeIn / fadeOut: seconds of fade from / to black (0 = none). Only when asked, or for the first and last shot.
+- reveal: the text. off|on|type (type = it types out, starting at revealStart seconds).
+
+Rules: use exactly what the request says (numbers, times, directions). Choose the rest to fit the mood: dark or tense = key under 0.5, clips under 0.2, slow; energetic = short, fast cuts, bright clips, flashes; reveal or finale = the text, a slow pull out, ease out. Keep values inside their ranges.
+When changing a given shot, answer with only the fields that change.`;
 
 // ---- examples ----------------------------------------------------------------
-// Three different shots, so a small model learns the mapping instead of
-// copying one answer. (More examples made the prompt too long for Gemma.) `ex` fills unmentioned fields with the normal values.
+// Different kinds of shot, so the model learns the mapping instead of
+// copying one answer. `ex` fills unmentioned fields with the normal values.
 const NORMAL = {
   name: '',
   duration: 5,
@@ -174,6 +195,7 @@ const NORMAL = {
   flashes: '',
   reveal: 'off',
   revealStart: 0.5,
+  floor: true,
 };
 const ex = ({ camera, ...o }) => ({ ...NORMAL, ...o, camera: { ...NORMAL.camera, ...camera } });
 
@@ -210,6 +232,38 @@ const EXAMPLES = [
       cutEvery: 0.5,
       aperture: 0.8,
       flashes: '0, 1, 2',
+    }),
+  ],
+  [
+    'Low angle crane up past the controller to the wreath, red rim only, walls dark, 5 seconds.',
+    ex({
+      name: 'Low crane up',
+      duration: 5,
+      camera: { subject: 'controller', height: 'low', distance: 'close-up', move: 'crane up', moveAmount: 'medium' },
+      key: 0.2,
+      rim: 1.6,
+      glow: 0.8,
+      clips: 0.1,
+      reflections: 0.8,
+      cutEvery: 3,
+      aperture: 3.5,
+    }),
+  ],
+  [
+    'Silhouette from behind against the glow, no floor, floating in the void, slow orbit left, 6 s.',
+    ex({
+      name: 'Silhouette in the void',
+      duration: 6,
+      ease: 'linear',
+      camera: { angle: 'behind', move: 'orbit left', moveAmount: 'small' },
+      key: 0,
+      rim: 1.4,
+      glow: 2,
+      clips: 0.3,
+      reflections: 0.6,
+      cutEvery: 2,
+      aperture: 2,
+      floor: false,
     }),
   ],
   [
@@ -324,22 +378,19 @@ const exampleTurns = (mode) =>
         { role: 'assistant', content: JSON.stringify(a) },
       ]);
 
-// ---- engines ---------------------------------------------------------------
+// ---- the engine: Chrome's built-in model -----------------------------------
 /**
- * Which engine to use: Chrome's built-in model when it has one, else the
- * transformers.js model (needs WebGPU: `gpu`).
+ * Whether Chrome's built-in model can run here: { id: 'chrome', state } with
+ * state 'available' | 'downloadable' | 'downloading', or null.
  */
 export async function detectEngine() {
-  if ('LanguageModel' in self) {
-    try {
-      const a = await self.LanguageModel.availability(CHROME_OPTIONS);
-      if (a !== 'unavailable') return { id: 'chrome', state: a };
-    } catch {
-      /* fall through */
-    }
+  if (!('LanguageModel' in self)) return null;
+  try {
+    const state = await self.LanguageModel.availability(CHROME_OPTIONS);
+    return state === 'unavailable' ? null : { id: 'chrome', state };
+  } catch {
+    return null;
   }
-  const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-  return { id: 'transformers', gpu: Boolean(adapter) };
 }
 
 const CHROME_OPTIONS = {
@@ -347,16 +398,16 @@ const CHROME_OPTIONS = {
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
 };
 
-const chromeSessions = {}; // one per mode: new / edit
+// One session per mode (new / edit) holding the instructions and examples;
+// each request runs on a clone, so it starts from the instructions, not
+// from the last answer.
+const chromeSessions = {};
 async function chromePrompt(prompt, mode, onProgress, signal) {
   if (!chromeSessions[mode]) {
     chromeSessions[mode] = await self.LanguageModel.create({
       ...CHROME_OPTIONS,
       signal,
-      initialPrompts: [
-        { role: 'system', content: SYSTEM },
-        ...exampleTurns(mode),
-      ],
+      initialPrompts: [{ role: 'system', content: SYSTEM }, ...exampleTurns(mode)],
       monitor(m) {
         m.addEventListener('downloadprogress', (e) =>
           onProgress(e.loaded < 1 ? { phase: 'download', fraction: e.loaded, fromNetwork: true } : { phase: 'load' }),
@@ -365,61 +416,12 @@ async function chromePrompt(prompt, mode, onProgress, signal) {
     });
   }
   onProgress({ phase: 'think' });
-  // Each request starts from the instructions, not from the last answer.
   const s = await chromeSessions[mode].clone({ signal });
   try {
     return await s.prompt(prompt, { responseConstraint: mode === 'edit' ? EDIT_SCHEMA : AI_SCHEMA, signal });
   } finally {
     s.destroy();
   }
-}
-
-/** The chat sent to the transformers.js model. */
-export const transformersMessages = (prompt, mode = 'new') => [
-  { role: 'system', content: SYSTEM + STRICT_FORMAT },
-  ...exampleTurns(mode),
-  { role: 'user', content: prompt },
-];
-
-// The transformers.js model lives in a worker (src/ai-worker.js), started on
-// first use; the model stays loaded there between requests.
-let worker = null;
-function transformersPrompt(prompt, mode, onProgress, signal) {
-  worker ??= new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' });
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
-    const stop = () => worker.postMessage({ type: 'stop' });
-    signal?.addEventListener('abort', stop);
-    const finish = () => {
-      if (!worker) return;
-      worker.onmessage = null;
-      worker.onerror = null;
-      signal?.removeEventListener('abort', stop);
-    };
-    // The worker script itself failed (didn't load, or crashed): start a new
-    // one next time.
-    worker.onerror = (e) => {
-      e.preventDefault?.();
-      finish();
-      worker.terminate();
-      worker = null;
-      reject(new Error(`The AI worker failed to start${e.message ? `: ${e.message}` : ''}. Reload and try again.`));
-    };
-    worker.onmessage = ({ data }) => {
-      if (data.type === 'progress') onProgress(data);
-      else if (data.type === 'done') {
-        finish();
-        resolve(data.text);
-      } else if (data.type === 'error') {
-        finish();
-        reject(data.name === 'AbortError' ? new DOMException('Aborted', 'AbortError') : new Error(data.message));
-      }
-    };
-    worker.postMessage({
-      type: 'generate',
-      messages: transformersMessages(prompt, mode),
-    });
-  });
 }
 
 /**
@@ -430,10 +432,8 @@ function transformersPrompt(prompt, mode, onProgress, signal) {
 export async function aiShot(text, { engine, current = null, onProgress = () => {}, signal } = {}) {
   const mode = current ? 'edit' : 'new';
   const prompt = userPrompt(text, current);
-  const raw =
-    engine.id === 'chrome'
-      ? await chromePrompt(prompt, mode, onProgress, signal)
-      : await transformersPrompt(prompt, mode, onProgress, signal);
+  if (engine?.id !== 'chrome') throw new Error('The AI Director needs Chrome 148 or later.');
+  const raw = await chromePrompt(prompt, mode, onProgress, signal);
   console.debug('AI shot, raw answer:', raw);
   const answer = current ? mergeEdit(describeCurrent(current), parseJson(raw), text) : applyExplicit(parseJson(raw), text);
   // Small models sprinkle in fades and flashes nobody asked for: only take
@@ -470,6 +470,7 @@ const TOPICS = {
   aperture: /blur|sharp|focus|depth|dream|soft|bokeh|crisp|mood|haz/,
   duration: /slow|fast|long|short|second|\d\s*s\b|time|quick|pace|snap|linger|tempo/,
   ease: /ease|smooth|slow|fast|accel|decel|start|end|linear|snap/,
+  floor: /floor|void|float|ground/,
   camera: /camera|angle|fram|shot from|close|tight|wide|push|pull|orbit|circl|crane|rise|slide|track|truck|tilt|move|movement|lens|zoom|fov|low|high|above|below|behind|left|right|front|level|look(?:s|ing)? at|static|dolly|on the (?:wreath|controller|base|trophy|date)/,
 };
 // Each word matches at a word start ("brighter" is not "right").

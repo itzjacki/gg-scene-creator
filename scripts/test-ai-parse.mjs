@@ -109,6 +109,12 @@ for (const [text, want] of rel) {
 assert.equal(applyExplicit({ camera: {} }, 'make the wreath brighter', { edit: true }).camera.subject, undefined);
 assert.equal(applyExplicit({ camera: {} }, 'push in on the wreath', { edit: true }).camera.subject, 'wreath');
 
-const total = cases.length + rel.length + 3;
+// An orbit or slide with no direction keeps the model's direction.
+assert.equal(applyExplicit({ camera: { move: 'orbit left' } }, 'slow orbit on the wreath').camera.move, 'orbit left');
+assert.equal(applyExplicit({ camera: { move: 'push in' } }, 'slow orbit on the wreath').camera.move, 'orbit right');
+assert.equal(applyExplicit({ camera: { move: 'orbit left' } }, 'orbit to the right').camera.move, 'orbit right');
+assert.equal(applyExplicit({ camera: { move: 'slide left' } }, 'slide past the base').camera.move, 'slide left');
+
+const total = cases.length + rel.length + 7;
 console.log(failed ? `${failed}/${total} failed` : `all ${total} passed`);
 process.exit(failed ? 1 : 0);

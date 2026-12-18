@@ -444,6 +444,10 @@
       input[type='number'] {
         width: 72px;
       }
+      /* Wide enough for "Pause", so the bar doesn't shift on play/pause. */
+      #play {
+        min-width: calc(5ch + 22px);
+      }
       button:hover {
         border-color: var(--accent);
       }
@@ -573,6 +577,36 @@
       }
       #panel .pair-lock.on {
         color: var(--accent);
+      }
+      /* "Target follows camera": name | lock, under the lens row. */
+      #panel .pair.follow .pair-name {
+        grid-column: 1 / 3;
+      }
+      #panel .pair.follow.locked .pair-name {
+        color: var(--text);
+      }
+      /* A target end worked out from the camera's move. */
+      #panel .pair.derived .pair-num[data-end='to'] {
+        opacity: 0.45;
+        cursor: default;
+      }
+      #panel .pair.derived .pair-lock {
+        visibility: hidden;
+      }
+      /* Above the panels: collapse / expand them all. */
+      #panel-tools {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        display: flex;
+        justify-content: flex-end;
+        padding: 4px 6px;
+        background: var(--bg);
+        border-bottom: 1px solid var(--border);
+      }
+      #panel-tools button {
+        font-size: 10px;
+        padding: 2px 8px;
       }
       /* Locked: a red bracket ties the two numbers together. */
       #panel .pair.locked .pair-num {
@@ -798,7 +832,9 @@
         <span id="status">Space: play/pause · ←/→: 1 s · Shift+←/→: 1 frame · ↑/↓: previous/next shot</span>
       </div>
     </div>
-    <div id="panel"></div>
+    <div id="panel">
+      <div id="panel-tools"><button id="collapse-all" type="button"></button></div>
+    </div>
     <!-- Moved into the shot panel's Camera folder by main.js. -->
     <div id="camtools">
       <label class="cam-free" title="Look around with the mouse: drag to orbit, right-drag to pan, scroll to zoom."

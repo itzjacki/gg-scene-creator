@@ -2,31 +2,30 @@
  * The clip library panel ("Clips · all shots"): which video each numbered
  * clip plays, and from where in the file. Files live in public/clips/; the
  * dev server lists them and saves files you add here (see vite.config.js).
- * The list is kept in the browser; config.js's CLIPS is the starting point.
+ * The list is saved with the project (project.json, via main.js);
+ * config.js's CLIPS is the starting point.
  */
 import GUI from 'lil-gui';
 import { LOOKS } from './clips.js';
 import { CLIPS } from './config.js';
 
-const KEY = 'gg-s5-clips';
 const LOOK_NAMES = Object.keys(LOOKS);
 const MAX = 12;
 
 const fmtSize = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 const fileName = (src) => decodeURIComponent(String(src).split('/').pop());
 
-export function createClipLibrary({ container, before, teaser, status, onChange, persist = true }) {
-  let list;
-  try {
-    list = (persist && JSON.parse(localStorage.getItem(KEY))) || null;
-  } catch {
-    list = null;
-  }
-  list = (Array.isArray(list) && list.length ? list : CLIPS).map((c, i) => ({
-    src: c.src ?? null,
-    in: Number(c.in) || 0,
-    look: LOOK_NAMES.includes(c.look) ? c.look : LOOK_NAMES[i % LOOK_NAMES.length],
+/** A clip list cleaned up: { src, in, look } per clip, at least one. */
+export function normalizeClips(list) {
+  return (Array.isArray(list) && list.length ? list : CLIPS).slice(0, MAX).map((c, i) => ({
+    src: c?.src ? String(c.src) : null,
+    in: Math.max(0, Number(c?.in) || 0),
+    look: LOOK_NAMES.includes(c?.look) ? c.look : LOOK_NAMES[i % LOOK_NAMES.length],
   }));
+}
+
+export function createClipLibrary({ container, before, teaser, status, initial, onSave }) {
+  let list = normalizeClips(initial);
   let files = [];
   let serverOk = false;
 
@@ -36,13 +35,12 @@ export function createClipLibrary({ container, before, teaser, status, onChange,
   body.className = 'cliplib';
   gui.$children.append(body);
 
-  const save = () => persist && localStorage.setItem(KEY, JSON.stringify(list));
+  const save = () => onSave?.(list);
 
-  function apply() {
+  function apply({ persist = true } = {}) {
     const clips = teaser.setClips(list);
-    save();
+    if (persist) save();
     render();
-    onChange?.();
     // Report files that fail to load once they've tried.
     clips.forEach((c) =>
       c.ready?.then(() => {
@@ -213,13 +211,18 @@ export function createClipLibrary({ container, before, teaser, status, onChange,
     upload([...e.dataTransfer.files]);
   });
 
-  apply();
+  apply({ persist: false });
   refreshFiles();
   return {
     gui,
     /** The library as { src, in, look } per clip. */
     get list() {
       return list;
+    },
+    /** Replace the list (the project file changed on disk). */
+    setList(next) {
+      list = normalizeClips(next);
+      apply({ persist: false });
     },
   };
 }
